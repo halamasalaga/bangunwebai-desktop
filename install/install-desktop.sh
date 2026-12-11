@@ -4,7 +4,7 @@
 # Mac: aplikasi belum bertanda tangan Apple. Diunduh lewat terminal (tanpa tanda karantina),
 # jadi langsung bisa dibuka tanpa "aplikasi rusak / tidak dapat diverifikasi".
 set -eu
-REPO="__BWAI_REPO__"
+REPO="halamasalaga/bangunwebai-desktop"
 BASE="https://github.com/$REPO/releases/latest/download"
 say() { printf '\033[1;34m==>\033[0m %s\n' "$1"; }
 fail() { printf '\033[1;31mGagal:\033[0m %s\n' "$1" >&2; exit 1; }

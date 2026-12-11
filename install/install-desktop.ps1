@@ -5,7 +5,7 @@
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-  $repo = '__BWAI_REPO__'
+  $repo = 'halamasalaga/bangunwebai-desktop'
   if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { Write-Host 'Windows ARM: memakai versi x64 (berjalan lewat emulasi).' }
   $url = "https://github.com/$repo/releases/latest/download/BangunWebAi-win-x64.exe"
   $exe = Join-Path $env:TEMP 'BangunWebAi-setup.exe'
