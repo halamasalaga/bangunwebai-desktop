@@ -83,7 +83,13 @@ jobs:
           OPENCODE_TARGET: ${{ matrix.target }}
           OPENCODE_VERSION: ${{ inputs.version }}
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: bunx electron-builder ${{ matrix.pack }} --publish never --config electron-builder.config.ts -c.mac.identity=null
+        # hdiutil di runner macOS kadang gagal "Resource busy" saat membuat .dmg: coba sampai 3 kali.
+        run: |
+          for i in 1 2 3; do
+            bunx electron-builder ${{ matrix.pack }} --publish never --config electron-builder.config.ts -c.mac.identity=null && exit 0
+            echo "percobaan $i gagal, ulang..."; sleep 20
+          done
+          exit 1
 
       - name: Kumpulkan berkas
         run: |
