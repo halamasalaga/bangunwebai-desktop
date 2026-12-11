@@ -1,0 +1,38 @@
+name: Cek OpenCode baru
+
+# Tiap hari: bila OpenCode merilis versi baru, uji apakah patch BangunWebAi masih cocok.
+# Cocok -> buka PR naik versi (upstream.txt). Tidak cocok -> buka issue berisi pola yang gagal.
+on:
+  schedule:
+    - cron: "17 21 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  cek:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bandingkan versi
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOW=$(tr -d '[:space:]' < upstream.txt)
+          NEW=$(gh release list -R anomalyco/opencode --exclude-drafts --exclude-pre-releases --limit 30 --json tagName -q '.[].tagName' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+          echo "sekarang=$NOW terbaru=$NEW"
+          [ -n "$NEW" ] && [ "$NEW" != "$NOW" ] || { echo "tidak ada versi baru"; exit 0; }
+          BR="upstream-$NEW"
+          git ls-remote --exit-code origin "refs/heads/$BR" >/dev/null 2>&1 && { echo "PR $BR sudah ada"; exit 0; }
+          git clone --depth 1 --branch "$NEW" https://github.com/anomalyco/opencode.git src
+          if python3 scripts/apply.py src --repo "${{ github.repository }}" --version 0.0.0 > hasil.txt 2>&1; then
+            git config user.name "bangunwebai-bot"; git config user.email "bot@bangunweb.com"
+            git checkout -b "$BR"; echo "$NEW" > upstream.txt; git add upstream.txt
+            git commit -m "Naik ke OpenCode $NEW"; git push origin "$BR"
+            gh pr create --title "Naik ke OpenCode $NEW" --body "Patch BangunWebAi cocok dengan $NEW. Merge lalu jalankan workflow Rilis."
+          else
+            gh issue create --title "Patch BangunWebAi gagal di OpenCode $NEW" --body "$(printf '```\n%s\n```' "$(cat hasil.txt)")"
+          fi

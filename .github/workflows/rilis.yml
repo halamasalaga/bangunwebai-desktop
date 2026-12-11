@@ -1,0 +1,124 @@
+name: Rilis BangunWebAi
+
+# Jalankan manual: Actions -> Rilis BangunWebAi -> Run workflow (isi versi).
+# Hasil: GitHub Release vX.Y.Z berisi installer Windows/macOS/Linux + feed update otomatis.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versi BangunWebAi (mis. 1.0.1)"
+        required: true
+      draft:
+        description: "Simpan sebagai draft (tidak terlihat pengguna & updater)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rilis
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64, host: ubuntu-24.04, pack: "--linux AppImage deb rpm --x64" }
+          - { target: linux-arm64, host: ubuntu-24.04-arm, pack: "--linux AppImage deb rpm --arm64" }
+          - { target: windows-x64, host: windows-2025, pack: "--win nsis --x64" }
+          - { target: darwin-arm64, host: macos-15, pack: "--mac dmg zip --arm64" }
+          - { target: darwin-x64, host: macos-15-intel, pack: "--mac dmg zip --x64" }
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ambil OpenCode upstream
+        run: |
+          TAG=$(tr -d '[:space:]' < upstream.txt)
+          echo "UPSTREAM=$TAG" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch "$TAG" https://github.com/anomalyco/opencode.git src
+
+      - name: Pasang merek BangunWebAi
+        run: python3 scripts/apply.py src --repo "${{ github.repository }}" --version "${{ inputs.version }}"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: src/package.json
+
+      - name: Pasang dependensi
+        working-directory: src
+        run: bun install
+
+      - name: rpm (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm
+
+      - name: Build
+        working-directory: src/packages/desktop
+        env:
+          OPENCODE_CHANNEL: prod
+          OPENCODE_TARGET: ${{ matrix.target }}
+          OPENCODE_VERSION: ${{ inputs.version }}
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          export BWAI_CLI_VERSION="${UPSTREAM#v}"
+          bun run build
+
+      - name: Paket installer (tanpa tanda tangan)
+        working-directory: src/packages/desktop
+        env:
+          OPENCODE_CHANNEL: prod
+          OPENCODE_TARGET: ${{ matrix.target }}
+          OPENCODE_VERSION: ${{ inputs.version }}
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: bunx electron-builder ${{ matrix.pack }} --publish never --config electron-builder.config.ts -c.mac.identity=null
+
+      - name: Kumpulkan berkas
+        run: |
+          mkdir -p out
+          cd src/packages/desktop/dist
+          ls -la
+          for f in *.AppImage *.deb *.rpm *.exe *.dmg *.zip *.blockmap latest*.yml; do [ -f "$f" ] && cp "$f" ../../../../out/; done
+          # Mac tidak memakai updater otomatis (tanpa tanda tangan Apple); x64 & arm64 sama-sama menulis latest-mac.yml.
+          rm -f ../../../../out/latest-mac.yml
+          ls -la ../../../../out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bwai-${{ matrix.target }}
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+          merge-multiple: true
+      - name: Checksum
+        run: cd art && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Buat GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${{ inputs.version }}"
+          UP=$(tr -d '[:space:]' < upstream.txt)
+          DRAFT=""; [ "${{ inputs.draft }}" = "true" ] && DRAFT="--draft"
+          gh release create "v$V" art/* $DRAFT --title "BangunWebAi $V" --notes "BangunWebAi $V untuk Windows, macOS dan Linux (berbasis OpenCode $UP).
+
+          Unduh & panduan pasang: https://bangunweb.com/bangunwebai?dari=github"
