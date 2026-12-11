@@ -1,0 +1,285 @@
+// BangunWebAi desktop: login akun BangunWeb (device flow) + menulis provider "bangunweb" ke config OpenCode.
+// Sengaja satu modul mandiri supaya fork tetap tipis: upstream hanya diberi satu baris import di main/index.ts.
+// Format config sama dengan pemasang bangunweb.com/install dan APK Android, jadi ketiganya saling cocok.
+import { app, BrowserWindow, dialog, shell } from "electron"
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, copyFileSync, chmodSync } from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { loginPage } from "./page"
+
+const SITE = "https://bangunweb.com"
+const ROUTER = "https://router.bangunweb.com/v1"
+const PROVIDER = "bangunweb"
+const DEFAULT_MODEL = "bw-swift"
+const AGENT_MD = `${SITE}/bangunweb-agent.md`
+// Diisi skrip apply saat build (owner/repo GitHub tempat rilis); kosong = cek versi Mac dimatikan.
+const RELEASE_REPO = "__BWAI_REPO__"
+const DOWNLOAD_PAGE = `${SITE}/bangunwebai?dari=app-desktop`
+
+type Json = Record<string, any>
+
+const clientName = () =>
+  `Desktop ${process.platform === "win32" ? "Windows" : process.platform === "darwin" ? "Mac" : "Linux"}`
+
+function configFile() {
+  const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config")
+  return path.join(base, "opencode", "opencode.json")
+}
+
+function readConfig(): Json | null {
+  const file = configFile()
+  if (!existsSync(file)) return {}
+  const text = readFileSync(file, "utf8").trim()
+  if (!text) return {}
+  try {
+    const parsed = JSON.parse(text)
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null
+  } catch {
+    return null // JSONC/rusak: jangan ditimpa
+  }
+}
+
+function writeConfig(next: Json) {
+  const file = configFile()
+  mkdirSync(path.dirname(file), { recursive: true })
+  if (existsSync(file)) {
+    const old = readConfig()
+    // Cadangan sekali, sebelum BangunWebAi pertama kali menyentuh config pengguna.
+    if (!old?.provider?.[PROVIDER]) copyFileSync(file, `${file}.bak-bangunwebai-${Date.now()}`)
+  }
+  const tmp = `${file}.tmp-${process.pid}`
+  writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", { mode: 0o600 })
+  renameSync(tmp, file)
+  try {
+    chmodSync(file, 0o600)
+  } catch {}
+}
+
+function currentKey(): string | undefined {
+  const key = readConfig()?.provider?.[PROVIDER]?.options?.apiKey
+  return typeof key === "string" && key.startsWith("bwr_live_") ? key : undefined
+}
+
+async function http(url: string, init: RequestInit & { key?: string } = {}) {
+  const headers: Record<string, string> = { Accept: "application/json", "User-Agent": `BangunWebAi/${app.getVersion()}` }
+  if (init.key) headers.Authorization = `Bearer ${init.key}`
+  if (init.body) headers["Content-Type"] = "application/x-www-form-urlencoded"
+  const res = await fetch(url, { ...init, headers, redirect: "error", signal: AbortSignal.timeout(30_000) })
+  let body: Json = {}
+  try {
+    body = (await res.json()) as Json
+  } catch {}
+  return { status: res.status, body }
+}
+
+async function fetchModels(): Promise<Json | undefined> {
+  const { status, body } = await http(`${ROUTER}/setup/opencode`)
+  const models = body?.config?.provider?.[PROVIDER]?.models
+  return status === 200 && models && typeof models === "object" && Object.keys(models).length ? models : undefined
+}
+
+/** Gabung ke config yang ada: setelan lain milik pengguna tetap utuh. */
+function applyConfig(root: Json, key: string, models: Json | undefined, hostingKey?: string) {
+  const providers = (root.provider ??= {})
+  const old = providers[PROVIDER] ?? {}
+  const list = models ?? old.models ?? { [DEFAULT_MODEL]: { name: "BangunWeb Swift" } }
+  providers[PROVIDER] = {
+    ...old,
+    npm: "@ai-sdk/openai-compatible",
+    name: "BangunWeb AI",
+    options: { ...(old.options ?? {}), baseURL: ROUTER, apiKey: key },
+    models: list,
+  }
+  const known = new Set(Object.keys(list).map((id) => `${PROVIDER}/${id}`))
+  const fallback = known.has(`${PROVIDER}/${DEFAULT_MODEL}`) ? `${PROVIDER}/${DEFAULT_MODEL}` : [...known][0]
+  for (const field of ["model", "small_model"]) {
+    const value = root[field]
+    if (!value || (typeof value === "string" && value.startsWith(`${PROVIDER}/`) && !known.has(value))) root[field] = fallback
+  }
+  // Katalog OpenCode Zen ditagih di luar BangunWeb; sembunyikan supaya pengguna awam tidak salah pilih.
+  const disabled = new Set<string>(Array.isArray(root.disabled_providers) ? root.disabled_providers : [])
+  disabled.add("opencode")
+  disabled.delete(PROVIDER)
+  root.disabled_providers = [...disabled]
+  if (Array.isArray(root.enabled_providers) && !root.enabled_providers.includes(PROVIDER))
+    root.enabled_providers.push(PROVIDER)
+  const instructions = Array.isArray(root.instructions) ? root.instructions : []
+  if (!instructions.includes(AGENT_MD)) root.instructions = [...instructions, AGENT_MD]
+  root.share ??= "disabled"
+  root.$schema ??= "https://opencode.ai/config.json"
+  if (hostingKey) {
+    root.mcp ??= {}
+    root.mcp["bangunweb-hosting"] = {
+      type: "remote",
+      url: `${SITE}/api/mcp`,
+      headers: { Authorization: `Bearer ${hostingKey}` },
+      enabled: true,
+    }
+  }
+  return root
+}
+
+async function connect(key: string, hostingKey?: string) {
+  const { status } = await http(`${ROUTER}/account`, { key })
+  if (status === 401 || status === 403) throw new Error("Kunci ditolak. Buat kunci baru di bangunweb.com/akun/ai")
+  if (status !== 200) throw new Error(`Kunci belum bisa diperiksa (HTTP ${status}). Coba lagi.`)
+  const root = readConfig()
+  if (root === null) throw new Error(`Config OpenCode tidak bisa dibaca (bukan JSON murni): ${configFile()}`)
+  writeConfig(applyConfig(root, key, await fetchModels().catch(() => undefined), hostingKey))
+}
+
+// ---------- jendela login ----------
+
+let win: BrowserWindow | undefined
+let polling: AbortController | undefined
+
+function render(state: Json) {
+  if (!win || win.isDestroyed()) return
+  void win.webContents.executeJavaScript(`window.render(${JSON.stringify(state)})`).catch(() => {})
+}
+
+async function startDeviceFlow() {
+  polling?.abort()
+  const ctrl = (polling = new AbortController())
+  try {
+    render({ step: "starting" })
+    const start = await http(`${SITE}/api/device/start`, { method: "POST", body: `client=${encodeURIComponent(clientName())}` })
+    if (start.status !== 200) throw new Error(`Server BangunWeb sedang sibuk (HTTP ${start.status}).`)
+    const url = String(start.body.verification_url ?? "")
+    if (!url.startsWith(`${SITE}/`)) throw new Error("Alamat login tidak dikenal.")
+    render({ step: "waiting", code: start.body.user_code, url })
+    void shell.openExternal(url)
+    const interval = Math.min(Math.max(Number(start.body.interval) || 3, 2), 15) * 1000
+    const deadline = Date.now() + (Number(start.body.expires_in) || 600) * 1000
+    while (Date.now() < deadline && !ctrl.signal.aborted) {
+      await new Promise((r) => setTimeout(r, interval))
+      if (ctrl.signal.aborted) return
+      const poll = await http(`${SITE}/api/device/poll`, {
+        method: "POST",
+        body: `device_code=${encodeURIComponent(String(start.body.device_code))}`,
+      }).catch(() => undefined) // koneksi putus saat browser di depan itu wajar
+      if (!poll) continue
+      if (poll.body.status === "ok") {
+        render({ step: "checking" })
+        const hosting = typeof poll.body.hosting_key === "string" ? poll.body.hosting_key : undefined
+        await connect(String(poll.body.api_key), hosting)
+        render({ step: "done", name: poll.body.account?.name ?? "" })
+        setTimeout(() => win?.close(), 1800)
+        return
+      }
+      if (poll.status === 403) throw new Error("Sambungan ditolak di browser.")
+      if (poll.status === 410) throw new Error("Kode kedaluwarsa. Coba lagi.")
+    }
+    if (!ctrl.signal.aborted) throw new Error("Kode kedaluwarsa. Coba lagi.")
+  } catch (error) {
+    if (!ctrl.signal.aborted) render({ step: "error", message: error instanceof Error ? error.message : String(error) })
+  }
+}
+
+async function useKey(raw: string) {
+  const key = raw.replace(/\s+/g, "")
+  if (!key.startsWith("bwr_live_")) return render({ step: "error", message: "Kunci BangunWeb diawali bwr_live_" })
+  try {
+    render({ step: "checking" })
+    await connect(key)
+    render({ step: "done", name: "" })
+    setTimeout(() => win?.close(), 1500)
+  } catch (error) {
+    render({ step: "error", message: error instanceof Error ? error.message : String(error) })
+  }
+}
+
+export function openLogin(reason?: string) {
+  if (win && !win.isDestroyed()) return win.focus()
+  const parent = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.isVisible())
+  win = new BrowserWindow({
+    width: 460,
+    height: 600,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    title: "Masuk ke BangunWeb",
+    backgroundColor: "#17152f",
+    parent,
+    show: false,
+    autoHideMenuBar: true,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+  })
+  win.once("ready-to-show", () => win?.show())
+  win.on("closed", () => {
+    polling?.abort()
+    win = undefined
+  })
+  // Tombol halaman = navigasi ke bwai-act://…; ditangkap di sini, tanpa preload/IPC tambahan.
+  win.webContents.on("will-navigate", (event, target) => {
+    event.preventDefault()
+    const url = new URL(target)
+    if (url.protocol === "bwai-act:") {
+      if (url.hostname === "login") void startDeviceFlow()
+      else if (url.hostname === "key") void useKey(url.searchParams.get("v") ?? "")
+      else if (url.hostname === "close") win?.close()
+      else if (url.hostname === "open") {
+        const to = url.searchParams.get("u") ?? ""
+        if (to.startsWith(`${SITE}/`)) void shell.openExternal(to)
+      }
+    }
+  })
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith(`${SITE}/`)) void shell.openExternal(url)
+    return { action: "deny" }
+  })
+  void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(loginPage(reason ?? ""))}`)
+}
+
+// ---------- cek versi (khusus Mac: aplikasi tanpa tanda tangan tidak bisa update otomatis) ----------
+
+async function macUpdateNotice() {
+  if (process.platform !== "darwin" || !app.isPackaged || RELEASE_REPO.startsWith("__")) return
+  try {
+    const res = await fetch(`https://github.com/${RELEASE_REPO}/releases/latest`, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(20_000),
+    })
+    const tag = (res.headers.get("location") ?? "").split("/tag/")[1]
+    const latest = tag?.replace(/^v/, "")
+    if (!latest || !newer(latest, app.getVersion())) return
+    const { response } = await dialog.showMessageBox({
+      type: "info",
+      buttons: ["Unduh", "Nanti"],
+      defaultId: 0,
+      message: `BangunWebAi ${latest} sudah tersedia`,
+      detail: `Versi Anda ${app.getVersion()}. Unduh versi baru lalu ganti aplikasi lama di folder Applications.`,
+    })
+    if (response === 0) void shell.openExternal(DOWNLOAD_PAGE)
+  } catch {}
+}
+
+function newer(a: string, b: string) {
+  const pa = a.split(/[.-]/).map((x) => parseInt(x, 10) || 0)
+  const pb = b.split(/[.-]/).map((x) => parseInt(x, 10) || 0)
+  for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0)
+  return false
+}
+
+// ---------- titik masuk ----------
+
+export async function start() {
+  try {
+    const key = currentKey()
+    if (!key) {
+      openLogin()
+    } else {
+      const { status } = await http(`${ROUTER}/account`, { key }).catch(() => ({ status: 0, body: {} }))
+      if (status === 401 || status === 403) openLogin("Kunci BangunWeb di komputer ini sudah tidak berlaku. Masuk lagi.")
+      else if (status === 200) {
+        // Segarkan daftar model diam-diam; tulis hanya bila berubah (watcher OpenCode memuat ulang config).
+        const models = await fetchModels().catch(() => undefined)
+        const root = readConfig()
+        if (models && root && JSON.stringify(root.provider?.[PROVIDER]?.models) !== JSON.stringify(models))
+          writeConfig(applyConfig(root, key, models))
+      }
+    }
+  } catch {}
+  setTimeout(() => void macUpdateNotice(), 15_000)
+}
