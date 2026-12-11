@@ -125,6 +125,63 @@ with open(pj, "w") as fh:
     json.dump(pkg, fh, indent=2)
     fh.write("\n")
 
+# 10. Indikator aktivitas AI = logo BangunWeb beranimasi (APNG berwarna, satu elemen tanpa animasi CSS,
+#     sama ringannya dengan Soft Radar bawaan).
+patch("packages/ui/src/components/spinner.tsx", [
+    ('import { splitProps, type ComponentProps, type JSX } from "solid-js"\n',
+     'import { splitProps, type ComponentProps, type JSX } from "solid-js"\nimport bwLoading from "./bangunweb/bw-loading.png"\n'),
+    ('      data-slot="spinner-dots"\n', '      data-slot="spinner-bw"\n'),
+])
+regex("packages/ui/src/components/spinner.tsx",
+      r'      style=\{\{\n        \.\.\.local\.style,\n        "--spinner-width".*?\n      \}\}\n',
+      '      style={{\n'
+      '        width: `${local.width ?? 18}px`,\n'
+      '        height: `${local.height ?? local.width ?? 18}px`,\n'
+      '        "background-image": `url(${bwLoading})`,\n'
+      '        ...local.style,\n'
+      '      }}\n')
+
+# 11. Kartu kerja BangunWeb di bawah giliran yang berjalan; teks "Bekerja" bawaan disembunyikan.
+TL = "packages/app/src/session/timeline/message-timeline.tsx"
+patch(TL, [
+    ('import { TextShimmer } from "@opencode/ui/text-shimmer"\n',
+     'import { TextShimmer } from "@opencode/ui/text-shimmer"\nimport { BwWorkCard } from "./bw-work-card"\n'),
+    ('      <Show\n        when={props.next}\n        fallback={\n          <div class={`flex h-9 items-center gap-2 pt-3',
+     '      <div class={turnPadding()}>\n'
+     '        <BwWorkCard\n'
+     '          active={() => live() && sessionStatus().type === "busy" && !!projection.activeMessageID()}\n'
+     '          messages={() => projection.assistantMessagesByParent().get(projection.activeMessageID() ?? "") ?? []}\n'
+     '          status={() => nextStatus()}\n'
+     '        />\n'
+     '      </div>\n'
+     '      <Show\n        when={props.next}\n        fallback={\n          <div class={`flex h-9 items-center gap-2 pt-3'),
+    ('            <Show when={live() && showWorking()}>\n              <div data-component="session-working" role="status">',
+     '            <Show when={false && live() && showWorking()}>\n              <div data-component="session-working" role="status">'),
+    ('          label={live() && working() ? language.t(`session.timeline.status.${nextStatus() ?? "working"}`) : undefined}',
+     '          label={undefined && live() && working() ? language.t(`session.timeline.status.${nextStatus() ?? "working"}`) : undefined}'),
+])
+
+# 12. Layar sesi baru: logo & nama BangunWebAi menggantikan logo kata "opencode".
+patch("packages/app/src/new-session/view.tsx", [
+    ('import { NewSessionWordmark } from "./wordmark"\n',
+     'import { NewSessionWordmark } from "./wordmark"\nimport { BwBrand } from "./bw-brand"\n'),
+    ('            <NewSessionWordmark\n              ref={setLogo}\n              state={wordmark}\n              onEvent={dispatchWordmark}\n              play\n              sound={settings.sounds.interfaceEnabled}\n            />\n',
+     '            <BwBrand ref={setLogo} />\n'),
+])
+
+# 13. Bahasa Indonesia jadi bawaan (pengguna tetap bisa mengganti di Pengaturan).
+patch("packages/app/src/runtime/i18n/language.tsx", [(
+    '  return detectDesktopNativeLocale(navigator.languages?.length ? navigator.languages : [navigator.language])\n}',
+    '  // BangunWebAi: bawaan Bahasa Indonesia, apa pun bahasa sistemnya.\n  return "id"\n}',
+)])
+
+# 14. Ukuran/tampilan spinner lewat CSS berprioritas rendah, supaya aturan sembunyi (mis. tanda "busy"
+#     di tab yang display:none saat tidak bekerja) tetap menang.
+with open(os.path.join(SRC, "packages/ui/src/components/spinner.css"), "a", encoding="utf-8") as fh:
+    fh.write('\n/* BangunWebAi: logo beranimasi (APNG) menggantikan Soft Radar. */\n'
+             '[data-slot="spinner-bw"] {\n  display: block;\n  flex-shrink: 0;\n  aspect-ratio: 1;\n'
+             '  background-size: contain;\n  background-repeat: no-repeat;\n  background-position: center;\n}\n')
+
 if fails:
     print("GAGAL menerapkan patch BangunWebAi (upstream berubah?):", file=sys.stderr)
     for f in fails:
