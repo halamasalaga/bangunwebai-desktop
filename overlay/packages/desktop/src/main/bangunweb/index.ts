@@ -1,7 +1,7 @@
 // BangunWebAi desktop: login akun BangunWeb (device flow) + menulis provider "bangunweb" ke config OpenCode.
 // Sengaja satu modul mandiri supaya fork tetap tipis: upstream hanya diberi satu baris import di main/index.ts.
 // Format config sama dengan pemasang bangunweb.com/install dan APK Android, jadi ketiganya saling cocok.
-import { app, BrowserWindow, dialog, shell } from "electron"
+import { app, BrowserWindow, dialog, Notification, shell } from "electron"
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, copyFileSync, chmodSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -262,6 +262,49 @@ function newer(a: string, b: string) {
   return false
 }
 
+
+// ---------- ide proyek harian (riset AI BangunWeb) -> notifikasi ----------
+
+const IDEA_API = `${SITE}/api/bangunwebai/ide`
+
+function stateFile() {
+  return path.join(app.getPath("userData"), "bangunwebai.json")
+}
+
+function readState(): Json {
+  try {
+    return JSON.parse(readFileSync(stateFile(), "utf8"))
+  } catch {
+    return {}
+  }
+}
+
+async function ideaNotice() {
+  try {
+    const { status, body } = await http(`${IDEA_API}?k=desktop-notif`)
+    const daily = status === 200 ? body?.harian : undefined
+    if (!daily?.id || !daily.judul) return
+    const state = readState()
+    if (state.ide === daily.id) return
+    writeFileSync(stateFile(), JSON.stringify({ ...state, ide: daily.id }))
+    // Hanya ide yang masih segar (maks 2 hari) yang diberitahukan.
+    if (Date.now() - Date.parse(`${daily.tanggal}T00:00:00+07:00`) > 2 * 86_400_000) return
+    if (!Notification.isSupported()) return
+    const note = new Notification({
+      title: `Ide proyek hari ini: ${daily.judul}`,
+      body: String(daily.ringkas ?? "Buka BangunWebAi untuk mencobanya.").slice(0, 180),
+    })
+    note.on("click", () => {
+      const main = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w !== win)
+      if (!main) return
+      if (main.isMinimized()) main.restore()
+      main.show()
+      main.focus()
+    })
+    note.show()
+  } catch {}
+}
+
 // ---------- titik masuk ----------
 
 export async function start() {
@@ -282,4 +325,6 @@ export async function start() {
     }
   } catch {}
   setTimeout(() => void macUpdateNotice(), 15_000)
+  setTimeout(() => void ideaNotice(), 25_000)
+  setInterval(() => void ideaNotice(), 3 * 3_600_000)
 }

@@ -182,6 +182,17 @@ with open(os.path.join(SRC, "packages/ui/src/components/spinner.css"), "a", enco
              '[data-slot="spinner-bw"] {\n  display: block;\n  flex-shrink: 0;\n  aspect-ratio: 1;\n'
              '  background-size: contain;\n  background-repeat: no-repeat;\n  background-position: center;\n}\n')
 
+# 15. Menu Ide Proyek (ide harian riset AI + proyek contoh) di bawah kotak tulis sesi baru; tips penyedia lain dibuang.
+patch("packages/app/src/new-session/view.tsx", [
+    ('import { BwBrand } from "./bw-brand"\n', 'import { BwBrand } from "./bw-brand"\nimport { BwIdeas } from "./bw-ideas"\n'),
+    ('              <Show when={props.project.empty()}>\n                <PromptProjectAddButton controller={props.project} />\n              </Show>\n            </div>\n',
+     '              <Show when={props.project.empty()}>\n                <PromptProjectAddButton controller={props.project} />\n              </Show>\n'
+     '              <BwIdeas composer={props.composer} />\n            </div>\n'),
+    ('<div class="absolute inset-x-0 top-[25.375%] flex justify-center px-6">',
+     '<div class="absolute inset-x-0 top-0 bottom-0 flex justify-center overflow-y-auto px-6 pt-[9vh] pb-10">'),
+    ('        <NewSessionTips selection={props.composer.model.selection} onDone={props.composer.restoreFocus} />\n', ''),
+])
+
 if fails:
     print("GAGAL menerapkan patch BangunWebAi (upstream berubah?):", file=sys.stderr)
     for f in fails:
