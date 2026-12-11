@@ -1,7 +1,7 @@
 // BangunWebAi desktop: login akun BangunWeb (device flow) + menulis provider "bangunweb" ke config OpenCode.
 // Sengaja satu modul mandiri supaya fork tetap tipis: upstream hanya diberi satu baris import di main/index.ts.
 // Format config sama dengan pemasang bangunweb.com/install dan APK Android, jadi ketiganya saling cocok.
-import { app, BrowserWindow, dialog, Notification, shell } from "electron"
+import { app, BrowserWindow, dialog, Notification, session, shell } from "electron"
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, copyFileSync, chmodSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -164,6 +164,7 @@ async function startDeviceFlow() {
         const hosting = typeof poll.body.hosting_key === "string" ? poll.body.hosting_key : undefined
         await connect(String(poll.body.api_key), hosting)
         render({ step: "done", name: poll.body.account?.name ?? "" })
+        void refreshAccount()
         setTimeout(() => win?.close(), 1800)
         return
       }
@@ -183,6 +184,7 @@ async function useKey(raw: string) {
     render({ step: "checking" })
     await connect(key)
     render({ step: "done", name: "" })
+    void refreshAccount()
     setTimeout(() => win?.close(), 1500)
   } catch (error) {
     render({ step: "error", message: error instanceof Error ? error.message : String(error) })
@@ -263,6 +265,81 @@ function newer(a: string, b: string) {
 }
 
 
+
+// ---------- akun & saldo di UI ----------
+// Renderer (bw-brand.tsx) membaca localStorage "bwai-akun" dan mendengar event "bwai-akun".
+// Aksi dari renderer: fetch("https://bangunweb.com/__bwai/<aksi>") ditangkap di sini (tanpa IPC baru).
+
+const TOPUP = `${SITE}/akun/ai?dari=bangunwebai-desktop`
+let account: Json = { status: "keluar" }
+let lowNotified = ""
+
+function pushAccount() {
+  const js = `try{localStorage.setItem("bwai-akun",${JSON.stringify(JSON.stringify(account))});window.dispatchEvent(new Event("bwai-akun"))}catch(e){}`
+  for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed() && w !== win) void w.webContents.executeJavaScript(js).catch(() => {})
+}
+
+export async function refreshAccount() {
+  const key = currentKey()
+  if (!key) {
+    account = { status: "keluar" }
+    return pushAccount()
+  }
+  const res = await http(`${ROUTER}/account`, { key }).catch(() => undefined)
+  if (!res) return
+  if (res.status === 401 || res.status === 403) account = { status: "ditolak" }
+  else if (res.status === 200)
+    account = { status: "masuk", email: res.body.email ?? "", saldo: Number(res.body.tokens_remaining ?? 0) }
+  else return
+  pushAccount()
+  const today = new Date().toISOString().slice(0, 10)
+  if (account.status === "masuk" && account.saldo < 10_000 && lowNotified !== today && Notification.isSupported()) {
+    lowNotified = today
+    const n = new Notification({
+      title: account.saldo <= 0 ? "Saldo token BangunWeb habis" : "Saldo token BangunWeb hampir habis",
+      body: `Sisa ${account.saldo.toLocaleString("id-ID")} token. Klik untuk isi saldo agar AI tetap bekerja.`,
+    })
+    n.on("click", () => void shell.openExternal(TOPUP))
+    n.show()
+  }
+}
+
+function logout() {
+  const root = readConfig()
+  if (!root?.provider?.[PROVIDER]) return
+  delete root.provider[PROVIDER]
+  if (root.mcp) delete root.mcp["bangunweb-hosting"]
+  for (const field of ["model", "small_model"])
+    if (typeof root[field] === "string" && root[field].startsWith(`${PROVIDER}/`)) delete root[field]
+  writeConfig(root)
+}
+
+function wireActions(target: Electron.Session) {
+  target.webRequest.onBeforeRequest({ urls: [`${SITE}/__bwai/*`] }, (details, callback) => {
+    callback({ cancel: true })
+    const action = new URL(details.url).pathname.split("/")[2]
+    if (action === "masuk") openLogin()
+    else if (action === "isi-saldo") void shell.openExternal(TOPUP)
+    else if (action === "segarkan") void refreshAccount()
+    else if (action === "keluar") {
+      void dialog
+        .showMessageBox({
+          type: "question",
+          buttons: ["Keluar", "Batal"],
+          defaultId: 1,
+          message: "Keluar dari akun BangunWeb?",
+          detail: "AI BangunWeb tidak bisa dipakai di komputer ini sampai Anda masuk lagi.",
+        })
+        .then(({ response }) => {
+          if (response !== 0) return
+          logout()
+          void refreshAccount()
+          openLogin()
+        })
+    }
+  })
+}
+
 // ---------- ide proyek harian (riset AI BangunWeb) -> notifikasi ----------
 
 const IDEA_API = `${SITE}/api/bangunwebai/ide`
@@ -308,6 +385,11 @@ async function ideaNotice() {
 // ---------- titik masuk ----------
 
 export async function start() {
+  wireActions(session.defaultSession)
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.on("did-finish-load", () => pushAccount())
+  app.on("browser-window-created", (_e, w) => {
+    w.webContents.on("did-finish-load", () => pushAccount())
+  })
   try {
     const key = currentKey()
     if (!key) {
@@ -325,6 +407,8 @@ export async function start() {
     }
   } catch {}
   setTimeout(() => void macUpdateNotice(), 15_000)
+  void refreshAccount()
+  setInterval(() => void refreshAccount(), 10 * 60_000)
   setTimeout(() => void ideaNotice(), 25_000)
   setInterval(() => void ideaNotice(), 3 * 3_600_000)
 }
