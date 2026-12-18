@@ -284,7 +284,8 @@ module.exports = plugin.defineWindow((ctx) => {
     if (uji) {
         task.delay(0.5, () => {
             Dialog.Open("masuk");
-            if (uji === "galat") setFlow({ step: "error", message: "Kode kedaluwarsa. Coba lagi." });
+            if (uji === "alasan") setFlow({ step: "intro", reason: MCP_REASON });
+            else if (uji === "galat") setFlow({ step: "error", message: "Kode kedaluwarsa. Coba lagi." });
             else if (uji === "kode") setFlow({ step: "waiting", code: "QX7-4KD", url: C.SITE });
             else if (uji === "selesai") setFlow({ step: "done", name: "Deni" });
             else if (uji === "akun") {
@@ -303,7 +304,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const st = akun.Get().status;
         if ((st === "keluar" || st === "ditolak") && !askedLogin.Get()) {
             askedLogin.Set(true);
-            openLogin(st === "ditolak" ? "Kunci BangunWeb di komputer ini sudah tidak berlaku. Masuk lagi." : "");
+            openLogin(st === "ditolak" ? "Kunci BangunWeb di komputer ini sudah tidak berlaku. Masuk lagi untuk melanjutkan." : "");
         }
         if (System.Now() - lastCheck.Get() < 5 * 60 * 1000) return; // jendela lain baru saja memeriksa
         lastCheck.Set(System.Now());

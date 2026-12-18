@@ -15,7 +15,14 @@ function header(title) {
 
 function warn(text) {
     return ui.col({ w: "full", px: 12, py: 10, radius: 8, fill: "status-danger-bg", border: "status-danger" }, [
-        ui.text(text, { size: 13, color: "status-danger-strong" }),
+        ui.text(text, { w: "full", size: 13, color: "status-danger-strong", wrap: true }),
+    ]);
+}
+
+/** Keterangan biasa (mis. alasan diminta masuk lagi): bukan galat, jadi tidak merah. */
+function info(text) {
+    return ui.col({ w: "full", px: 12, py: 10, radius: 8, fill: "accent-subtle", border: "border-weak" }, [
+        ui.text(text, { w: "full", size: 13, color: "text-base", lineHeight: 19, wrap: true }),
     ]);
 }
 
@@ -55,7 +62,7 @@ function render(s, a, keyEditor) {
         if (step === "error") rows.push(warn(String(s.message || "Terjadi kesalahan. Coba lagi.")));
         else {
             rows.push(ui.text("Sambungkan akun BangunWeb supaya AI langsung bisa dipakai. Saldo token sama dengan akun web Anda.", BODY));
-            if (s.reason) rows.push(warn(s.reason));
+            if (s.reason) rows.push(info(s.reason));
         }
         rows.push(ui.button({ w: "full", size: "large", text: step === "error" ? "Coba lagi" : "Masuk lewat browser", variant: "primary", autofocus: true, onPress: () => a.start() }));
         rows.push(ui.divider({}));
