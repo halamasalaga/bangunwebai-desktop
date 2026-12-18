@@ -18,6 +18,8 @@ aplikasi sebagai plugin bawaan (tepercaya, tanpa dialog izin). API: `packages/de
 | `account.js` | Baris akun: email, saldo, Isi saldo, Ganti akun, Keluar |
 | `ideas.js` | Ide Proyek: ide hari ini + tab grup contoh (API `bangunweb.com/api/bangunwebai/ide`) |
 | `versi.js` | Pemberitahuan versi baru dari GitHub Release terbaru repo ini |
+| `terbit.js` | Teks perintah Terbitkan / Domain / Ringkasan akun (tombol di header sesi, `/terbitkan`, `/domain`, `/akun`) |
+| `icons/` | Ikon SVG plugin (`terbit.svg`) |
 | `logo.js` | Logo BangunWeb digambar dari kotak (tanpa berkas gambar) |
 | `const.js` | Alamat tetap |
 
@@ -26,7 +28,8 @@ Format sama dengan pemasang `bangunweb.com/install`, APK Android, dan 1.x:
 `provider.bangunweb` (`@ai-sdk/openai-compatible`, `options.baseURL` = router, `options.apiKey` = kunci `bwr_live_…`,
 `models` dari `router.bangunweb.com/v1/setup/opencode`), `model`/`small_model` = `bangunweb/bw-swift`,
 `disabled_providers: ["opencode"]`, `instructions: [bangunweb-agent.md]`, `share: disabled`, dan MCP
-`bangunweb-hosting` bila login memberi `hosting_key`. Server OpenCode v2 mengubah format v1 ini sendiri dan
+`bangunweb` (`https://bangunweb.com/api/mcp`, Bearer `mcp_key` dari login) — 78 alat akun: hosting, domain, VPS, email,
+backlink, saldo dompet, token AI. Aturan pakai (bayar lewat tautan, saldo hanya dengan persetujuan) ada di bangunweb-agent.md. Server OpenCode v2 mengubah format v1 ini sendiri dan
 memuat ulang file saat berubah.
 
 Server v2 tidak punya API untuk menulis provider, dan layanan Workspace plugin hanya boleh menulis di folder

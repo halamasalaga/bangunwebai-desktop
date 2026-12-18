@@ -6,6 +6,8 @@ Pasangan dari aplikasi Android BangunWebAi.
 
 - Masuk akun BangunWeb sekali klik (lewat browser), model AI BangunWeb langsung terpasang.
 - Saldo token terlihat di layar utama, pengingat saat saldo hampir habis.
+- **Terbitkan** sekali klik: AI mengunggah proyek ke Hosting BangunWeb dan memberi link websitenya. Lewat MCP akun,
+  AI juga bisa membeli domain/hosting/VPS, mengirim email, dan mengecek saldo (pembayaran selalu atas persetujuan Anda).
 - **Ide Proyek** harian hasil riset AI BangunWeb + contoh proyek: klik, lalu AI mulai membuat.
 - Ringan: dibangun di atas [OpenCode](https://github.com/anomalyco/opencode) versi Rust (Rune) — tanpa Electron,
   tanpa Chromium saat dibuka.

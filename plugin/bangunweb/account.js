@@ -11,13 +11,14 @@ function link(text, onPress, strong) {
     ]);
 }
 
-function rupiahless(n) {
-    return Math.max(0, Math.round(Number(n) || 0)).toLocaleString("id-ID");
+/** 1234567 -> "1.234.567" (mesin JS plugin tidak punya Intl/toLocaleString berlocale). */
+function ribuan(n) {
+    return String(Math.max(0, Math.round(Number(n) || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 }
 
 /**
  * @param {object} a  { status: "masuk"|"keluar"|"ditolak"|"memeriksa", email?, saldo? }
- * @param {object} act { login(), topup(), logout() }
+ * @param {object} act { login(), topup(), logout(), mcp() }
  */
 function render(a, act) {
     const st = (a && a.status) || "memeriksa";
@@ -30,8 +31,9 @@ function render(a, act) {
         const low = (Number(a.saldo) || 0) < C.LOW_BALANCE;
         if (a.email) kids.push(ui.text(a.email, { size: 13, color: "text-weaker", truncate: true, shrink: true }));
         if (a.email) kids.push(ui.text("·", DOT));
-        kids.push(ui.text(`Saldo ${rupiahless(a.saldo)} token`, { size: 13, weight: "semibold", color: low ? "status-danger" : "text-base", noWrap: true }));
+        kids.push(ui.text(`Saldo ${ribuan(a.saldo)} token`, { size: 13, weight: "semibold", color: low ? "status-danger" : "text-base", noWrap: true }));
         kids.push(link("Isi saldo", act.topup, true));
+        if (!a.mcp) kids.push(link("Aktifkan terbitkan & beli", act.mcp, true));
         kids.push(ui.text("·", DOT));
         kids.push(link("Ganti akun", act.login, false));
         kids.push(link("Keluar", act.logout, false));
@@ -39,4 +41,4 @@ function render(a, act) {
     return ui.row({ key: "bw-akun", w: "full", gap: 6, align: "center", justify: "center", wrap: true, mt: 6 }, kids);
 }
 
-module.exports = { render };
+module.exports = { render, ribuan };

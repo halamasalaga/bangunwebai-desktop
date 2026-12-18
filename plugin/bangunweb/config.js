@@ -109,8 +109,14 @@ function currentKey(root) {
     return typeof key === "string" && key.indexOf("bwr_live_") === 0 ? key : null;
 }
 
+/** MCP akun BangunWeb sudah terpasang (nama baru atau lama)? */
+function hasMcp(root) {
+    const m = root && root.mcp;
+    return !!(m && ((m[C.MCP] && m[C.MCP].enabled !== false) || (m["bangunweb-hosting"] && m["bangunweb-hosting"].enabled !== false)));
+}
+
 /** Gabungkan ke config yang ada: setelan lain milik pengguna tetap utuh. */
-function apply(root, key, models, hostingKey) {
+function apply(root, key, models, mcpKey) {
     const providers = root.provider || (root.provider = {});
     const old = providers[C.PROVIDER] || {};
     const list = models || old.models || { [C.DEFAULT_MODEL]: { name: "BangunWeb Swift" } };
@@ -136,14 +142,12 @@ function apply(root, key, models, hostingKey) {
     if (ins.indexOf(C.AGENT_MD) < 0) root.instructions = ins.concat([C.AGENT_MD]);
     if (root.share === undefined) root.share = "disabled";
     if (root.$schema === undefined) root.$schema = "https://opencode.ai/config.json";
-    if (hostingKey) {
+    if (mcpKey) {
+        // MCP akun BangunWeb: hosting, domain, VPS, email, backlink, saldo & token AI (78+ alat).
+        // Nama lama "bangunweb-hosting" (1.x, kunci hanya hosting) diganti.
         root.mcp = root.mcp || {};
-        root.mcp["bangunweb-hosting"] = {
-            type: "remote",
-            url: `${C.SITE}/api/mcp`,
-            headers: { Authorization: `Bearer ${hostingKey}` },
-            enabled: true,
-        };
+        delete root.mcp["bangunweb-hosting"];
+        root.mcp[C.MCP] = { type: "remote", url: `${C.SITE}/api/mcp`, headers: { Authorization: `Bearer ${mcpKey}` }, enabled: true };
     }
     return root;
 }
@@ -151,7 +155,10 @@ function apply(root, key, models, hostingKey) {
 function remove(root) {
     if (!root.provider || !root.provider[C.PROVIDER]) return false;
     delete root.provider[C.PROVIDER];
-    if (root.mcp) delete root.mcp["bangunweb-hosting"];
+    if (root.mcp) {
+        delete root.mcp["bangunweb-hosting"];
+        delete root.mcp[C.MCP];
+    }
     for (const field of ["model", "small_model"]) {
         if (typeof root[field] === "string" && root[field].indexOf(`${C.PROVIDER}/`) === 0) delete root[field];
     }
@@ -162,4 +169,4 @@ async function save(Process, App, path, root) {
     await writeText(Process, App, path, JSON.stringify(root, null, 2) + "\n");
 }
 
-module.exports = { load, save, apply, remove, currentKey, base64Utf8 };
+module.exports = { load, save, apply, remove, currentKey, hasMcp, base64Utf8 };

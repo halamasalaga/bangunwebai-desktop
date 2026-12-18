@@ -11,6 +11,7 @@ const ideas = require("./ideas");
 const account = require("./account");
 const login = require("./login");
 const versi = require("./versi");
+const terbit = require("./terbit");
 
 const HOUR = 3600 * 1000;
 
@@ -39,8 +40,10 @@ module.exports = plugin.defineWindow((ctx) => {
 
     // ---------- akun & config ----------
 
+    let mcpOn = false;
     async function readKey() {
         const { root } = await config.load(Server, Process, App);
+        mcpOn = config.hasMcp(root);
         return config.currentKey(root);
     }
 
@@ -57,7 +60,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         const r = await api.account(Http, App, key);
         if (r.status === 401 || r.status === 403) akun.Set({ status: "ditolak" });
-        else if (r.status === 200) akun.Set({ status: "masuk", email: r.body.email || "", saldo: Number(r.body.tokens_remaining || 0) });
+        else if (r.status === 200) akun.Set({ status: "masuk", email: r.body.email || "", saldo: Number(r.body.tokens_remaining || 0), mcp: mcpOn });
         else return; // offline/server sibuk: biarkan data lama
         changed.Fire();
         const a = akun.Get();
@@ -65,7 +68,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (a.status === "masuk" && a.saldo < C.LOW_BALANCE && lowNotified.Get() !== today) {
             lowNotified.Set(today);
             const title = a.saldo <= 0 ? "Saldo token BangunWeb habis" : "Saldo token BangunWeb hampir habis";
-            const body = `Sisa ${Math.max(0, a.saldo).toLocaleString("id-ID")} token. Isi saldo agar AI tetap bekerja.`;
+            const body = `Sisa ${account.ribuan(a.saldo)} token. Isi saldo agar AI tetap bekerja.`;
             Notifications.Notify({ id: `bwai-saldo-${today}`, title, body, onClick: () => System.OpenExternal(C.TOPUP) });
             Toast.Show({ title, description: body, variant: "default", duration: 12, actions: [{ label: "Isi saldo", openUrl: C.TOPUP }] });
         }
@@ -83,15 +86,15 @@ module.exports = plugin.defineWindow((ctx) => {
         } catch (_) {}
     }
 
-    async function connect(key, hostingKey) {
+    async function connect(key, mcpKey) {
         const chk = await api.account(Http, App, key);
         if (chk.status === 401 || chk.status === 403) throw new Error("Kunci ditolak. Buat kunci baru di bangunweb.com/akun/ai");
         if (chk.status !== 200) throw new Error(`Kunci belum bisa diperiksa (HTTP ${chk.status || "tanpa jawaban"}). Periksa internet lalu coba lagi.`);
         const { path, root } = await config.load(Server, Process, App);
         if (root === null) throw new Error(`Config OpenCode bukan JSON murni (ada komentar?), tidak ditimpa: ${path}`);
         const models = await api.models(Http, App).catch(() => null);
-        await config.save(Process, App, path, config.apply(root, key, models, hostingKey));
-        akun.Set({ status: "masuk", email: chk.body.email || "", saldo: Number(chk.body.tokens_remaining || 0) });
+        await config.save(Process, App, path, config.apply(root, key, models, mcpKey));
+        akun.Set({ status: "masuk", email: chk.body.email || "", saldo: Number(chk.body.tokens_remaining || 0), mcp: !!mcpKey || config.hasMcp(root) });
         return chk.body;
     }
 
@@ -116,8 +119,9 @@ module.exports = plugin.defineWindow((ctx) => {
                 if (poll.status === 0) continue; // koneksi putus sesaat saat browser di depan itu wajar
                 if (poll.body.status === "ok") {
                     setFlow({ step: "checking" });
-                    const hosting = typeof poll.body.hosting_key === "string" ? poll.body.hosting_key : undefined;
-                    await connect(String(poll.body.api_key), hosting);
+                    // mcp_key (sejak 18 Des) = hosting_key: kunci MCP akun untuk semua produk.
+                    const mcp = [poll.body.mcp_key, poll.body.hosting_key].find((k) => typeof k === "string" && k);
+                    await connect(String(poll.body.api_key), mcp);
                     setFlow({ step: "done", name: (poll.body.account && poll.body.account.name) || "" });
                     return;
                 }
@@ -206,7 +210,12 @@ module.exports = plugin.defineWindow((ctx) => {
         render: (view) =>
             view.Memo("beranda", `${changed.Version()}:${tab}:${ideSeen.Version()}:${akun.Version()}:${ideCache.Version()}`, () =>
                 ui.col({ w: "full", gap: 4 }, [
-                    account.render(akun.Get(), { login: () => openLogin(), topup: () => System.OpenExternal(C.TOPUP), logout }),
+                    account.render(akun.Get(), {
+                        login: () => openLogin(),
+                        topup: () => System.OpenExternal(C.TOPUP),
+                        logout,
+                        mcp: () => openLogin(MCP_REASON),
+                    }),
                     ideas.render({
                         feed: ideCache.Get(),
                         tab,
@@ -225,11 +234,45 @@ module.exports = plugin.defineWindow((ctx) => {
             ),
     });
 
+    // ---------- terbitkan & alat akun (MCP) ----------
+
+    const MCP_REASON = "Masuk sekali lagi untuk mengaktifkan alat akun: AI bisa menerbitkan website, membeli domain & hosting, dan mengecek saldo. Pembayaran tetap lewat tautan.";
+
+    function fillComposer(text) {
+        if (!Composer.Active()) {
+            Toast.Info("Buka sesi dulu", "Pilih folder proyek atau buka sesi, lalu coba lagi.");
+            return;
+        }
+        Composer.SetText(text);
+        Composer.Focus();
+    }
+
+    function publish() {
+        const a = akun.Get();
+        if (a.status !== "masuk") return openLogin();
+        if (!a.mcp) return openLogin(MCP_REASON);
+        fillComposer(terbit.PROMPT);
+    }
+
+    ctx.AddSlot({
+        id: "terbitkan",
+        at: "session.header",
+        render: (view) =>
+            view.Memo("terbitkan", `${akun.Version()}`, () =>
+                akun.Get().status === "masuk"
+                    ? ui.button({ key: "bw-terbitkan", text: "Terbitkan", icon: "terbit", size: "small", variant: "ghost", help: "Terbitkan proyek ini ke Hosting BangunWeb", onPress: publish })
+                    : null
+            ),
+    });
+
     // ---------- perintah ----------
 
     ctx.AddCommand({ id: "masuk", title: "BangunWeb: Masuk / ganti akun", keywords: "login akun bangunweb kunci", run: () => openLogin() });
     ctx.AddCommand({ id: "isi-saldo", title: "BangunWeb: Isi saldo token", keywords: "topup saldo token bayar", run: () => System.OpenExternal(C.TOPUP) });
     ctx.AddCommand({ id: "keluar", title: "BangunWeb: Keluar dari akun", keywords: "logout", run: () => void logout() });
+    ctx.AddCommand({ id: "terbitkan", title: "BangunWeb: Terbitkan proyek ini ke internet", keywords: "publish deploy hosting online website terbit", slash: { name: "terbitkan" }, featured: true, run: () => publish() });
+    ctx.AddCommand({ id: "domain", title: "BangunWeb: Pasang domain sendiri", keywords: "domain beli .com .id", slash: { name: "domain" }, run: () => fillComposer(terbit.DOMAIN) });
+    ctx.AddCommand({ id: "akun", title: "BangunWeb: Ringkasan akun (saldo, hosting, domain, VPS)", keywords: "saldo hosting domain vps akun", slash: { name: "akun" }, run: () => fillComposer(terbit.AKUN) });
     ctx.AddCommand({ id: "versi", title: "BangunWebAi: Periksa versi baru", keywords: "update pembaruan", run: () => void versi.check({ Http, App, Toast, Notifications, System, seen: versiSeen }, true) });
     ctx.AddCommand({ id: "bantuan", title: "BangunWebAi: Panduan & bantuan", keywords: "help bantuan panduan", run: () => System.OpenExternal(C.DOWNLOAD) });
 
@@ -244,6 +287,10 @@ module.exports = plugin.defineWindow((ctx) => {
             if (uji === "galat") setFlow({ step: "error", message: "Kode kedaluwarsa. Coba lagi." });
             else if (uji === "kode") setFlow({ step: "waiting", code: "QX7-4KD", url: C.SITE });
             else if (uji === "selesai") setFlow({ step: "done", name: "Deni" });
+            else if (uji === "akun") {
+                Dialog.Close();
+                akun.Set({ status: "masuk", email: "demo@bangunweb.com", saldo: 4200, mcp: false });
+            }
         });
     }
     task.spawn(async () => {

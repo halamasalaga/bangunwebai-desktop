@@ -3,6 +3,7 @@ module.exports = Object.freeze({
     SITE: "https://bangunweb.com",
     ROUTER: "https://router.bangunweb.com/v1",
     PROVIDER: "bangunweb",
+    MCP: "bangunweb",
     DEFAULT_MODEL: "bw-swift",
     AGENT_MD: "https://bangunweb.com/bangunweb-agent.md",
     IDEA_API: "https://bangunweb.com/api/bangunwebai/ide",
