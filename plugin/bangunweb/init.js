@@ -470,7 +470,10 @@ module.exports = plugin.defineWindow((ctx) => {
             else if (uji === "galat") setFlow({ step: "error", message: "Kode kedaluwarsa. Coba lagi." });
             else if (uji === "kode") setFlow({ step: "waiting", code: "QX7-4KD", url: C.SITE });
             else if (uji === "selesai") setFlow({ step: "done", name: "Deni" });
-            else if (uji === "akun-saya" || uji === "tagihan") {
+            else if (uji === "buka-akun") {
+                Dialog.Close();
+                task.delay(15, openAkun);
+            } else if (uji === "akun-saya" || uji === "tagihan") {
                 Dialog.Close();
                 mcpKey = "uji";
                 tagihan.Set([{ token: "uji1", label: "Hosting · Pro (1 bulan)", amount: 49000, url: C.SITE, created: Date.now() - 60000 }]);
