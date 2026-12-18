@@ -12,11 +12,12 @@ const account = require("./account");
 const login = require("./login");
 const versi = require("./versi");
 const terbit = require("./terbit");
+const akunMod = require("./akun");
 
 const HOUR = 3600 * 1000;
 
 module.exports = plugin.defineWindow((ctx) => {
-    const { Http, Store, Composer, Server, Process, App, System, Dialog, Toast, Notifications } = ctx.services;
+    const { Http, Store, Composer, Server, Process, App, System, Dialog, Toast, Notifications, Sessions, Tabs } = ctx.services;
     const changed = ctx.CreateSignal();
 
     const ideCache = Store.Value("ide-cache", null);
@@ -41,11 +42,188 @@ module.exports = plugin.defineWindow((ctx) => {
     // ---------- akun & config ----------
 
     let mcpOn = false;
+    let mcpKey = null;
     async function readKey() {
         const { root } = await config.load(Server, Process, App);
         mcpOn = config.hasMcp(root);
+        mcpKey = config.mcpKey(root);
         return config.currentKey(root);
     }
+
+    // ---------- Akun saya & tagihan (REST API v1, kunci MCP akun) ----------
+
+    const tagihan = Store.Memory("tagihan", /** @type {any[]} */ ([]));
+    const sembunyi = Store.Value("tagihan-sembunyi", /** @type {string[]} */ ([]));
+    const akunData = Store.Memory("akun-data", /** @type {any} */ (null));
+    const billSesi = Store.Memory("tagihan-sesi", /** @type {any} */ ({}));
+    const diumumkan = {};
+    const dipantau = {};
+    let akunLoading = false;
+    let akunError = "";
+    const rest = akunMod.klien({ Http, App, key: () => mcpKeyBaru || mcpKey });
+
+    async function refreshBills() {
+        if (!(mcpKeyBaru || mcpKey)) return;
+        const r = await rest.get("payments");
+        if (r.status !== 200 || !Array.isArray(r.body.data)) return;
+        const now = r.body.data.filter((o) => o.pay_url).map(akunMod.bill);
+        const lama = tagihan.Get();
+        const sesi = Object.assign({}, billSesi.Get());
+        const routed = Sessions.Routed();
+        for (const b of now) if (!sesi[b.token] && routed) sesi[b.token] = routed.id;
+        billSesi.Set(sesi);
+        tagihan.Set(now);
+        changed.Fire();
+        for (const b of lama) {
+            if (now.some((x) => x.token === b.token)) continue;
+            const st = await rest.get(`payments/${b.token}`);
+            if (st.body && st.body.data && st.body.data.status === "paid") onPaid(b);
+        }
+    }
+
+    async function onPaid(b) {
+        if (diumumkan[b.token]) return;
+        diumumkan[b.token] = true;
+        Toast.Success("Pembayaran lunas", `${b.label} · ${akunMod.rupiah(b.amount)}. AI melanjutkan pekerjaanmu.`);
+        Notifications.Notify({ id: `bwai-lunas-${b.token}`, title: "Pembayaran BangunWeb lunas", body: `${b.label} · ${akunMod.rupiah(b.amount)}` });
+        const sid = billSesi.Get()[b.token] || (Sessions.Routed() && Sessions.Routed().id);
+        const text = akunMod.continuePrompt(b);
+        let sent = false;
+        if (sid) {
+            const r = await Server.RequestAsync("POST", `/api/session/${Server.EncodeUri(sid)}/prompt`, { text });
+            sent = !!(r && r.ok);
+        }
+        if (!sent) fillComposer(text);
+        void refreshBills();
+        void refreshAkun();
+    }
+
+    /** Buka halaman bayar di browser lalu pantau sampai lunas (maks 30 menit). */
+    function payBill(b) {
+        const routed = Sessions.Routed();
+        if (routed && !billSesi.Get()[b.token]) billSesi.Set(Object.assign({}, billSesi.Get(), { [b.token]: routed.id }));
+        System.OpenExternal(b.url);
+        Toast.Info("Bayar di browser", "Sesudah lunas, BangunWebAi otomatis melanjutkan.");
+        if (dipantau[b.token]) return;
+        dipantau[b.token] = true;
+        task.spawn(async () => {
+            for (let i = 0; i < 360 && !diumumkan[b.token]; i++) {
+                await task.wait(5);
+                const st = await rest.get(`payments/${b.token}`);
+                const s = st.body && st.body.data && st.body.data.status;
+                if (s === "paid") return onPaid(b);
+                if (s && s !== "pending") break;
+            }
+            dipantau[b.token] = false;
+        });
+    }
+
+    async function cancelBill(b) {
+        const ok = await Dialog.ConfirmAsync({ title: "Batalkan tagihan?", body: `${b.label}\n${akunMod.rupiah(b.amount)}\n\nTagihan dihapus dan tidak bisa dibayar lagi.`, confirmLabel: "Batalkan tagihan", destructive: true });
+        if (!ok) return;
+        const r = await rest.post(`payments/${b.token}/cancel`);
+        akunError = r.status === 200 && r.body.data && r.body.data.status !== "pending" ? "" : "Tagihan belum bisa dibatalkan. Coba lagi sebentar.";
+        await refreshBills();
+        changed.Fire();
+    }
+
+    async function payFrom(r, label) {
+        const d = r.body && r.body.data;
+        if (r.status < 200 || r.status > 299 || !d || !d.pay_url) {
+            akunError = (r.body && r.body.error && r.body.error.message) || `Belum bisa dibuat (HTTP ${r.status || "tanpa jawaban"}).`;
+            return changed.Fire();
+        }
+        akunError = "";
+        payBill({ token: d.order_id, label, amount: Number(d.amount) || 0, url: d.pay_url, created: Date.now() });
+        void refreshBills();
+    }
+
+    async function refreshAkun() {
+        if (!(mcpKeyBaru || mcpKey)) return;
+        akunLoading = true;
+        changed.Fire();
+        const [me, ai, situs, domain, vps] = await Promise.all(["me", "ai/balance", "hosting/sites", "domains", "vps/servers"].map((p) => rest.get(p)));
+        const m = me.body && me.body.data;
+        if (m) {
+            akunData.Set({
+                name: m.name || "",
+                email: m.email || "",
+                saldo: Number(m.balance) || 0,
+                token: Number(ai.body && ai.body.data && ai.body.data.tokens_remaining) || 0,
+                situs: (situs.body && situs.body.data) || [],
+                domain: (domain.body && domain.body.data) || [],
+                vps: (vps.body && vps.body.data) || [],
+            });
+        }
+        akunLoading = false;
+        await refreshBills();
+        changed.Fire();
+    }
+
+    function askAi(kind, situs) {
+        Dialog.Close();
+        const text =
+            kind === "terbit" ? terbit.PROMPT
+            : kind === "domain" ? terbit.DOMAIN
+            : `Saya mau mengubah website ${situs.url} (hosting ${situs.name}, id ${situs.id}). Tanyakan dulu apa yang ingin diubah, lalu kerjakan dan unggah ulang lewat alat MCP BangunWeb.`;
+        if (!Composer.Active()) Tabs.Open({});
+        task.delay(0.6, () => {
+            Composer.SetText(text);
+            Composer.Focus();
+        });
+    }
+
+    function openAkun() {
+        if (!(mcpKeyBaru || mcpKey)) return openLogin(MCP_REASON);
+        Dialog.Open("akun");
+        void refreshAkun();
+    }
+
+    ctx.AddDialog({
+        id: "akun",
+        title: "Akun saya",
+        size: "x-large",
+        render: (view) =>
+            view.Memo("akun", `${changed.Version()}:${akunData.Version()}:${tagihan.Version()}`, () =>
+                akunMod.render(
+                    { data: akunData.Get(), bills: tagihan.Get(), loading: akunLoading, error: akunError, ready: !!(mcpKeyBaru || mcpKey) },
+                    {
+                        refresh: () => void refreshAkun(),
+                        pay: payBill,
+                        cancel: (b) => void cancelBill(b),
+                        topup: (n) => void rest.post("wallet/topup", { amount: n }).then((r) => payFrom(r, "Isi saldo dompet")),
+                        renewSite: (x) => void rest.post(`hosting/sites/${x.id}/renew`, { pay: "link", months: 1 }).then((r) => payFrom(r, `Perpanjang hosting ${x.name} · 1 bulan`)),
+                        renewVps: (x) => void rest.post(`vps/servers/${x.id}/renew`, { pay: "link", months: 1 }).then((r) => payFrom(r, `Perpanjang VPS ${x.name} · 1 bulan`)),
+                        open: (u) => System.OpenExternal(u),
+                        askAi,
+                        web: () => System.OpenExternal(`${C.SITE}/akun?dari=bangunwebai-desktop`),
+                    }
+                )
+            ),
+    });
+
+    // Tagihan BARU (< 1 jam, mis. pesanan yang baru dibuat AI) tampil sebagai pill di atas kotak tulis sesi.
+    ctx.AddComposerPill({
+        id: "tagihan",
+        show: () => {
+            const b = akunMod.segar(tagihan.Get(), sembunyi.Get())[0];
+            return b ? { label: `Tagihan ${akunMod.rupiah(b.amount)} · Bayar`, title: `Tagihan baru dari AI: ${b.label}`, icon: "terbit", tone: "warning" } : null;
+        },
+        renderMenu: (view) => {
+            const b = akunMod.segar(tagihan.Get(), sembunyi.Get())[0];
+            if (!b) return null;
+            return ui.col({ w: 300, pad: 12, gap: 8 }, [
+                ui.text("Tagihan baru dari AI", { size: 12, color: "text-weak" }),
+                ui.text(b.label, { size: 14, weight: "semibold", color: "text-strong" }),
+                ui.text(akunMod.rupiah(b.amount), { size: 18, weight: "bold", color: "text-strong" }),
+                ui.row({ gap: 8, wrap: true }, [
+                    ui.button({ text: "Bayar", variant: "primary", size: "small", onPress: () => payBill(b) }),
+                    ui.button({ text: "Sembunyikan", variant: "ghost", size: "small", onPress: () => { sembunyi.Set(sembunyi.Get().concat([b.token])); changed.Fire(); } }),
+                    ui.button({ text: "Semua tagihan", variant: "ghost", size: "small", onPress: openAkun }),
+                ]),
+            ]);
+        },
+    });
 
     async function refreshAccount() {
         let key = null;
@@ -60,7 +238,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         const r = await api.account(Http, App, key);
         if (r.status === 401 || r.status === 403) akun.Set({ status: "ditolak" });
-        else if (r.status === 200) akun.Set({ status: "masuk", email: r.body.email || "", saldo: Number(r.body.tokens_remaining || 0), mcp: mcpOn });
+        else if (r.status === 200) akun.Set({ status: "masuk", email: r.body.email || "", saldo: Number(r.body.tokens_remaining || 0), mcp: mcpOn, tagihan: tagihan.Get().length });
         else return; // offline/server sibuk: biarkan data lama
         changed.Fire();
         const a = akun.Get();
@@ -86,6 +264,7 @@ module.exports = plugin.defineWindow((ctx) => {
         } catch (_) {}
     }
 
+    let mcpKeyBaru = null;
     async function connect(key, mcpKey) {
         const chk = await api.account(Http, App, key);
         if (chk.status === 401 || chk.status === 403) throw new Error("Kunci ditolak. Buat kunci baru di bangunweb.com/akun/ai");
@@ -94,6 +273,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (root === null) throw new Error(`Config OpenCode bukan JSON murni (ada komentar?), tidak ditimpa: ${path}`);
         const models = await api.models(Http, App).catch(() => null);
         await config.save(Process, App, path, config.apply(root, key, models, mcpKey));
+        if (mcpKey) mcpKeyBaru = mcpKey;
         akun.Set({ status: "masuk", email: chk.body.email || "", saldo: Number(chk.body.tokens_remaining || 0), mcp: !!mcpKey || config.hasMcp(root) });
         return chk.body;
     }
@@ -215,6 +395,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         topup: () => System.OpenExternal(C.TOPUP),
                         logout,
                         mcp: () => openLogin(MCP_REASON),
+                        akun: openAkun,
                     }),
                     ideas.render({
                         feed: ideCache.Get(),
@@ -273,6 +454,7 @@ module.exports = plugin.defineWindow((ctx) => {
     ctx.AddCommand({ id: "terbitkan", title: "BangunWeb: Terbitkan proyek ini ke internet", keywords: "publish deploy hosting online website terbit", slash: { name: "terbitkan" }, featured: true, run: () => publish() });
     ctx.AddCommand({ id: "domain", title: "BangunWeb: Pasang domain sendiri", keywords: "domain beli .com .id", slash: { name: "domain" }, run: () => fillComposer(terbit.DOMAIN) });
     ctx.AddCommand({ id: "akun", title: "BangunWeb: Ringkasan akun (saldo, hosting, domain, VPS)", keywords: "saldo hosting domain vps akun", slash: { name: "akun" }, run: () => fillComposer(terbit.AKUN) });
+    ctx.AddCommand({ id: "akun-saya", title: "BangunWeb: Akun saya (saldo, tagihan, website, domain, VPS)", keywords: "akun tagihan bayar saldo website hosting domain vps perpanjang", featured: true, run: () => openAkun() });
     ctx.AddCommand({ id: "versi", title: "BangunWebAi: Periksa versi baru", keywords: "update pembaruan", run: () => void versi.check({ Http, App, Toast, Notifications, System, seen: versiSeen }, true) });
     ctx.AddCommand({ id: "bantuan", title: "BangunWebAi: Panduan & bantuan", keywords: "help bantuan panduan", run: () => System.OpenExternal(C.DOWNLOAD) });
 
@@ -288,7 +470,22 @@ module.exports = plugin.defineWindow((ctx) => {
             else if (uji === "galat") setFlow({ step: "error", message: "Kode kedaluwarsa. Coba lagi." });
             else if (uji === "kode") setFlow({ step: "waiting", code: "QX7-4KD", url: C.SITE });
             else if (uji === "selesai") setFlow({ step: "done", name: "Deni" });
-            else if (uji === "akun") {
+            else if (uji === "akun-saya" || uji === "tagihan") {
+                Dialog.Close();
+                mcpKey = "uji";
+                tagihan.Set([{ token: "uji1", label: "Hosting · Pro (1 bulan)", amount: 49000, url: C.SITE, created: Date.now() - 60000 }]);
+                akunData.Set({
+                    name: "Demo Tutorial",
+                    email: "demo@bangunweb.com",
+                    saldo: 125000,
+                    token: 42380165,
+                    situs: [{ id: 21, name: "tokokue", url: "https://tokokue.bwsites.com", status: "active", plan: "hosting-pro", expires_at: new Date(System.Now() + 5 * 86400000).toISOString() }],
+                    domain: [{ domain: "tokokue.id", status: "active", expires_at: "2027-12-18" }],
+                    vps: [],
+                });
+                changed.Fire();
+                if (uji === "akun-saya") Dialog.Open("akun");
+            } else if (uji === "akun") {
                 Dialog.Close();
                 akun.Set({ status: "masuk", email: "demo@bangunweb.com", saldo: 4200, mcp: false });
             }
@@ -312,6 +509,12 @@ module.exports = plugin.defineWindow((ctx) => {
         await task.wait(20);
         await versi.check({ Http, App, Toast, Notifications, System, seen: versiSeen }, false);
         await refreshIdeas(true);
+    });
+    task.spawn(async () => {
+        for (;;) {
+            await task.wait(15);
+            await refreshBills();
+        }
     });
     let ticks = 0;
     const loop = async () => {

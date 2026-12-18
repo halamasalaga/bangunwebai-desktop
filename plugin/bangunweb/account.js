@@ -33,6 +33,7 @@ function render(a, act) {
         if (a.email) kids.push(ui.text("·", DOT));
         kids.push(ui.text(`Saldo ${ribuan(a.saldo)} token`, { size: 13, weight: "semibold", color: low ? "status-danger" : "text-base", noWrap: true }));
         kids.push(link("Isi saldo", act.topup, true));
+        if (a.mcp && act.akun) kids.push(link(a.tagihan ? `Akun saya · ${a.tagihan} tagihan` : "Akun saya", act.akun, true));
         if (!a.mcp) kids.push(link("Aktifkan terbitkan & beli", act.mcp, true));
         kids.push(ui.text("·", DOT));
         kids.push(link("Ganti akun", act.login, false));

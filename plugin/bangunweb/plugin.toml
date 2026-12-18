@@ -23,3 +23,6 @@ name = "saldo-diberitahu"
 
 [[stores]]
 name = "versi-diberitahu"
+
+[[stores]]
+name = "tagihan-sembunyi"

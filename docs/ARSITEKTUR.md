@@ -18,6 +18,7 @@ aplikasi sebagai plugin bawaan (tepercaya, tanpa dialog izin). API: `packages/de
 | `account.js` | Baris akun: email, saldo, Isi saldo, Ganti akun, Keluar |
 | `ideas.js` | Ide Proyek: ide hari ini + tab grup contoh (API `bangunweb.com/api/bangunwebai/ide`) |
 | `versi.js` | Pemberitahuan versi baru dari GitHub Release terbaru repo ini |
+| `akun.js` | Akun saya (saldo, token AI, tagihan, website, domain, VPS, isi saldo) + pill tagihan baru; REST API v1 dengan kunci MCP |
 | `terbit.js` | Teks perintah Terbitkan / Domain / Ringkasan akun (tombol di header sesi, `/terbitkan`, `/domain`, `/akun`) |
 | `icons/` | Ikon SVG plugin (`terbit.svg`) |
 | `logo.js` | Logo BangunWeb digambar dari kotak (tanpa berkas gambar) |
@@ -39,6 +40,12 @@ base64). Lokasi file diambil dari `GET /api/config` (entri global pertama). Conf
 ### Login (device flow)
 `POST bangunweb.com/api/device/start` (client `Desktop Windows|Mac|Linux`) → browser dibuka ke `verification_url`
 → poll `POST /api/device/poll` tiap `interval` detik → `api_key` (+ `hosting_key`). Alternatif: tempel kunci.
+
+### Tagihan & pembayaran
+`GET /api/v1/payments` (tagihan pending 3 hari) dipantau tiap 15 dtk. Tagihan < 1 jam tampil sebagai pill di atas kotak
+tulis sesi (Bayar / Sembunyikan / Semua tagihan). Bayar = halaman `bangunweb.com/bayar/<token>` di browser; status
+`/payments/<token>` dipantau tiap 5 dtk; lunas → toast + notifikasi + `POST /api/session/<id>/prompt` (server OpenCode lokal)
+berisi "…sudah LUNAS. Lanjutkan…" ke sesi tempat tagihan dibuat. Batal: `POST /payments/<token>/cancel`. Sama dengan APK 1.0.8.
 
 ## Patch (`scripts/apply.py`)
 

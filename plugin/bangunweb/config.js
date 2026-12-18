@@ -128,6 +128,14 @@ function hasMcp(root) {
     return !!(m && ((m[C.MCP] && m[C.MCP].enabled !== false) || (m["bangunweb-hosting"] && m["bangunweb-hosting"].enabled !== false)));
 }
 
+/** Kunci MCP akun (Bearer) dari config, untuk REST API v1 (Akun saya & tagihan). */
+function mcpKey(root) {
+    const m = root && root.mcp;
+    const e = m && (m[C.MCP] || m["bangunweb-hosting"]);
+    const h = e && e.headers && (e.headers.Authorization || e.headers.authorization);
+    return typeof h === "string" && h.indexOf("Bearer ") === 0 ? h.slice(7) : null;
+}
+
 /** Gabungkan ke config yang ada: setelan lain milik pengguna tetap utuh. */
 function apply(root, key, models, mcpKey) {
     const providers = root.provider || (root.provider = {});
@@ -182,4 +190,4 @@ async function save(Process, App, path, root) {
     await writeText(Process, App, path, JSON.stringify(root, null, 2) + "\n");
 }
 
-module.exports = { load, save, apply, remove, currentKey, hasMcp, base64Utf8 };
+module.exports = { load, save, apply, remove, currentKey, hasMcp, mcpKey, base64Utf8 };
