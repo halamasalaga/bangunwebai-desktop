@@ -47,6 +47,10 @@ tulis sesi (Bayar / Sembunyikan / Semua tagihan). Bayar = halaman `bangunweb.com
 `/payments/<token>` dipantau tiap 5 dtk; lunas → toast + notifikasi + `POST /api/session/<id>/prompt` (server OpenCode lokal)
 berisi "…sudah LUNAS. Lanjutkan…" ke sesi tempat tagihan dibuat. Batal: `POST /payments/<token>/cancel`. Sama dengan APK 1.0.8.
 
+**Terbitkan selalu punya hosting:** tombol/perintah Terbitkan memeriksa `hosting/sites`; belum ada → dialog "Pilih hosting"
+(`GET /hosting/plans`, nama `<nama>.bwsites.com`, durasi, `POST /hosting/sites` pay=link). Sesudah lunas, pesan lanjut khusus:
+"Hosting baru … sudah LUNAS … terbitkan website ke situs itu". Sama dengan APK 1.0.9 (Hosting.kt).
+
 ## Patch (`scripts/apply.py`)
 
 | Bagian | Alasan |

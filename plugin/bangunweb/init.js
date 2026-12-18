@@ -87,7 +87,7 @@ module.exports = plugin.defineWindow((ctx) => {
         Toast.Success("Pembayaran lunas", `${b.label} · ${akunMod.rupiah(b.amount)}. AI melanjutkan pekerjaanmu.`);
         Notifications.Notify({ id: `bwai-lunas-${b.token}`, title: "Pembayaran BangunWeb lunas", body: `${b.label} · ${akunMod.rupiah(b.amount)}` });
         const sid = billSesi.Get()[b.token] || (Sessions.Routed() && Sessions.Routed().id);
-        const text = akunMod.continuePrompt(b);
+        const text = follow[b.token] || akunMod.continuePrompt(b);
         let sent = false;
         if (sid) {
             const r = await Server.RequestAsync("POST", `/api/session/${Server.EncodeUri(sid)}/prompt`, { text });
@@ -161,6 +161,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     function askAi(kind, situs) {
+        if (kind === "hosting") return bukaHosting();
         Dialog.Close();
         const text =
             kind === "terbit" ? terbit.PROMPT
@@ -223,6 +224,66 @@ module.exports = plugin.defineWindow((ctx) => {
                 ]),
             ]);
         },
+    });
+
+    // ---------- Pilih hosting (Terbitkan selalu punya hosting) ----------
+
+    const namaEditor = ctx.CreateEditor("");
+    const host = { plans: [], pilih: "hosting-web", bulan: 1, busy: false, error: "" };
+    const follow = {};
+
+    async function bukaHosting() {
+        if (!(mcpKeyBaru || mcpKey)) return openLogin(MCP_REASON);
+        host.error = "";
+        Dialog.Open("pilih-hosting");
+        if (!host.plans.length) {
+            const r = await rest.get("hosting/plans");
+            host.plans = (r.body && r.body.data) || [];
+        }
+        changed.Fire();
+    }
+
+    async function bayarHosting() {
+        const nama = String(namaEditor.Text() || "").trim().toLowerCase();
+        if (!/^[a-z0-9]([a-z0-9-]{1,28})[a-z0-9]$/.test(nama)) {
+            host.error = "Nama alamat 3-30 huruf kecil, angka, atau tanda minus (tidak diawali/diakhiri minus).";
+            return changed.Fire();
+        }
+        const p = host.plans.find((x) => x.slug === host.pilih) || host.plans[0];
+        host.busy = true;
+        host.error = "";
+        changed.Fire();
+        const r = await rest.post("hosting/sites", { plan: p.slug, name: nama, months: host.bulan, pay: "link" });
+        host.busy = false;
+        const d = r.body && r.body.data;
+        if (r.status < 200 || r.status > 299 || !d || !d.pay_url) {
+            host.error = (r.body && r.body.message) || `Pesanan hosting belum bisa dibuat (HTTP ${r.status || "tanpa jawaban"}).`;
+            return changed.Fire();
+        }
+        const alamat = `${nama}.bwsites.com`;
+        follow[d.order_id] = `Hosting baru saya ${alamat} (${p.name}) sudah LUNAS. Tunggu situsnya aktif (cek hosting_list_sites / hosting_site_info), lalu terbitkan website yang sedang saya kerjakan ke situs itu: build dulu bila perlu, unggah hasilnya, pastikan https://${alamat} bisa dibuka, lalu beri saya link websitenya.`;
+        Dialog.Close();
+        payBill({ token: d.order_id, label: `${p.name} · ${alamat} · ${host.bulan} bulan`, amount: Number(d.amount) || 0, url: d.pay_url, created: Date.now() });
+        void refreshBills();
+    }
+
+    ctx.AddDialog({
+        id: "pilih-hosting",
+        title: "Pilih hosting",
+        size: "large",
+        render: (view) =>
+            view.Memo("pilih-hosting", `${changed.Version()}:${namaEditor.Version()}`, () =>
+                akunMod.renderHosting(
+                    host,
+                    {
+                        pilih: (slug) => { host.pilih = slug; changed.Fire(); },
+                        bulan: (m) => { host.bulan = m; changed.Fire(); },
+                        bayar: () => void bayarHosting(),
+                        tutup: () => Dialog.Close(),
+                    },
+                    namaEditor
+                )
+            ),
     });
 
     async function refreshAccount() {
@@ -432,7 +493,12 @@ module.exports = plugin.defineWindow((ctx) => {
         const a = akun.Get();
         if (a.status !== "masuk") return openLogin();
         if (!a.mcp) return openLogin(MCP_REASON);
-        fillComposer(terbit.PROMPT);
+        task.spawn(async () => {
+            if (!akunData.Get()) await refreshAkun();
+            const d = akunData.Get();
+            if (d && !(d.situs || []).length) return bukaHosting();
+            fillComposer(terbit.PROMPT);
+        });
     }
 
     ctx.AddSlot({
@@ -454,6 +520,7 @@ module.exports = plugin.defineWindow((ctx) => {
     ctx.AddCommand({ id: "terbitkan", title: "BangunWeb: Terbitkan proyek ini ke internet", keywords: "publish deploy hosting online website terbit", slash: { name: "terbitkan" }, featured: true, run: () => publish() });
     ctx.AddCommand({ id: "domain", title: "BangunWeb: Pasang domain sendiri", keywords: "domain beli .com .id", slash: { name: "domain" }, run: () => fillComposer(terbit.DOMAIN) });
     ctx.AddCommand({ id: "akun", title: "BangunWeb: Ringkasan akun (saldo, hosting, domain, VPS)", keywords: "saldo hosting domain vps akun", slash: { name: "akun" }, run: () => fillComposer(terbit.AKUN) });
+    ctx.AddCommand({ id: "hosting", title: "BangunWeb: Pilih / beli hosting", keywords: "hosting beli paket website online bwsites", run: () => void bukaHosting() });
     ctx.AddCommand({ id: "akun-saya", title: "BangunWeb: Akun saya (saldo, tagihan, website, domain, VPS)", keywords: "akun tagihan bayar saldo website hosting domain vps perpanjang", featured: true, run: () => openAkun() });
     ctx.AddCommand({ id: "versi", title: "BangunWebAi: Periksa versi baru", keywords: "update pembaruan", run: () => void versi.check({ Http, App, Toast, Notifications, System, seen: versiSeen }, true) });
     ctx.AddCommand({ id: "bantuan", title: "BangunWebAi: Panduan & bantuan", keywords: "help bantuan panduan", run: () => System.OpenExternal(C.DOWNLOAD) });
@@ -470,7 +537,16 @@ module.exports = plugin.defineWindow((ctx) => {
             else if (uji === "galat") setFlow({ step: "error", message: "Kode kedaluwarsa. Coba lagi." });
             else if (uji === "kode") setFlow({ step: "waiting", code: "QX7-4KD", url: C.SITE });
             else if (uji === "selesai") setFlow({ step: "done", name: "Deni" });
-            else if (uji === "buka-akun") {
+            else if (uji === "pilih-hosting") {
+                Dialog.Close();
+                mcpKey = "uji";
+                host.plans = [
+                    { slug: "hosting-web", name: "Hosting Web", description: "Website statis & PHP", price_monthly: 9900, prices: { "1m": 9900, "3m": 26700, "6m": 50500, "12m": 99000 }, features: ["Disk 2 GB SSD", "HTML, PHP 8.3, database MySQL", "SSL gratis + CDN Cloudflare"] },
+                    { slug: "hosting-pro", name: "Hosting Pro", description: "Website + aplikasi Node.js 24 jam", price_monthly: 29000, prices: { "1m": 29000, "3m": 78300, "6m": 147900, "12m": 290000 }, features: ["Disk 5 GB SSD", "Semua fitur Hosting Web", "1 aplikasi Node.js/Python 24 jam"] },
+                ];
+                Dialog.Open("pilih-hosting");
+                changed.Fire();
+            } else if (uji === "buka-akun") {
                 Dialog.Close();
                 task.delay(15, openAkun);
             } else if (uji === "akun-saya" || uji === "tagihan") {

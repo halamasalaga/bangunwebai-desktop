@@ -114,8 +114,8 @@ function render(d, a) {
     rows.push(seksi("Website saya"));
     const situs = (data && data.situs) || [];
     if (data && !situs.length) {
-        rows.push(ui.text("Belum ada website online.", { size: 13, color: "text-weak" }));
-        rows.push(ui.row({}, [tombol("pertama", "Terbitkan website pertamaku", () => a.askAi("terbit"), "primary")]));
+        rows.push(ui.text("Belum ada website online. Pilih hosting dulu (mulai Rp9.900/bulan); sesudah lunas AI langsung menerbitkan websitemu.", { w: "full", size: 13, color: "text-weak", wrap: true }));
+        rows.push(ui.row({}, [tombol("pertama", "Pilih hosting & terbitkan", () => a.askAi("hosting"), "primary")]));
     }
     situs.forEach((s, i) => {
         const hari = sisaHari(s.expires_at);
@@ -137,6 +137,7 @@ function render(d, a) {
         );
     });
 
+    if (situs.length) rows.push(ui.row({}, [tombol("tambah-host", "Tambah hosting untuk website lain", () => a.askAi("hosting"), "ghost")]));
     const dom = (data && data.domain) || [];
     if (dom.length) {
         rows.push(seksi("Domain saya"));
@@ -167,3 +168,64 @@ function render(d, a) {
 }
 
 module.exports = { klien, bill, segar, continuePrompt, render, rupiah, FRESH_MS };
+
+/** Isi dialog "Pilih hosting". h = { plans, pilih, bulan, busy, error }, a = { pilih(slug), bulan(m), bayar(), tutup() }, editor = nama */
+function renderHosting(h, a, editor) {
+    const plans = h.plans || [];
+    const p = plans.find((x) => x.slug === h.pilih) || plans[0];
+    const rows = [
+        ui.text("Pilih hosting", { size: 20, weight: "bold", color: "text-strong" }),
+        ui.text("Websitemu perlu hosting agar bisa dibuka siapa saja. Pilih paket dan bayar; sesudah lunas AI langsung menerbitkannya.", { w: "full", size: 13, color: "text-weak", wrap: true }),
+        ui.text("Nama alamat website", { size: 13, weight: "semibold", color: "text-base", mt: 4 }),
+        ui.row({ w: "full", gap: 8, align: "center" }, [ui.field({ editor, placeholder: "tokokue", grow: 1 }), ui.text(".bwsites.com", { size: 14, color: "text-weak" })]),
+        ui.text("Huruf kecil, angka, atau tanda minus (3-30). Domain sendiri bisa dipasang nanti.", { size: 12, color: "text-weaker" }),
+    ];
+    if (!plans.length) rows.push(ui.row({ w: "full", py: 16, center: true }, [ui.loader({})]));
+    plans.forEach((x, i) => {
+        const on = p && x.slug === p.slug;
+        rows.push(
+            ui.col(
+                {
+                    key: `p-${i}`,
+                    w: "full",
+                    px: 14,
+                    py: 12,
+                    gap: 4,
+                    radius: 10,
+                    border: on ? "accent" : "border-weak",
+                    borderWidth: on ? 2 : 1,
+                    fill: on ? "accent-subtle" : "surface-1",
+                    hover: "surface-hover",
+                    cursor: "pointer",
+                    role: "radio",
+                    label: x.name,
+                    onPress: () => a.pilih(x.slug),
+                },
+                [
+                    ui.row({ w: "full", align: "center" }, [ui.text(x.name, { size: 15, weight: "semibold", color: "text-strong", grow: 1 }), ui.text(`${rupiah(x.prices["1m"] || x.price_monthly)}/bln`, { size: 15, weight: "bold", color: "text-interactive" })]),
+                    ui.text(x.description || "", { size: 12, color: "text-weak" }),
+                    ...(x.features || []).slice(0, 3).map((f, j) => ui.text(`• ${f}`, { key: `f-${i}-${j}`, size: 12, color: "text-base" })),
+                ]
+            )
+        );
+    });
+    if (p) {
+        rows.push(ui.text("Lama langganan", { size: 13, weight: "semibold", color: "text-base", mt: 4 }));
+        rows.push(
+            ui.row(
+                { gap: 8, wrap: true },
+                [1, 3, 6, 12].map((m) => ui.button({ key: `m-${m}`, text: `${m} bulan · ${rupiah(p.prices[`${m}m`] || p.price_monthly * m)}`, size: "small", variant: h.bulan === m ? "primary" : "outline", onPress: () => a.bulan(m) }))
+            )
+        );
+    }
+    if (h.error) rows.push(ui.text(h.error, { size: 13, color: "status-danger" }));
+    rows.push(
+        ui.row({ w: "full", gap: 8, justify: "end", mt: 6 }, [
+            ui.button({ text: "Batal", variant: "ghost", onPress: a.tutup }),
+            ui.button({ text: p ? `Bayar ${rupiah(p.prices[`${h.bulan}m`] || p.price_monthly * h.bulan)}` : "Memuat…", variant: "primary", loading: h.busy, disabled: !p, onPress: a.bayar }),
+        ])
+    );
+    return ui.col({ w: "full", h: "full", scrollY: true, pad: 24, gap: 10 }, rows);
+}
+
+module.exports.renderHosting = renderHosting;
