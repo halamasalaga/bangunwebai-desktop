@@ -59,6 +59,8 @@ module.exports = plugin.defineWindow((ctx) => {
     const billSesi = Store.Memory("tagihan-sesi", /** @type {any} */ ({}));
     const diumumkan = {};
     const dipantau = {};
+    /** Label rinci tagihan yang dibuat dari aplikasi (mis. "Hosting Web · nama.bwsites.com · 1 bulan"); menang atas label umum server. */
+    const labelLokal = {};
     let akunLoading = false;
     let akunError = "";
     const rest = akunMod.klien({ Http, App, key: () => mcpKeyBaru || mcpKey });
@@ -67,7 +69,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (!(mcpKeyBaru || mcpKey)) return;
         const r = await rest.get("payments");
         if (r.status !== 200 || !Array.isArray(r.body.data)) return;
-        const now = r.body.data.filter((o) => o.pay_url).map(akunMod.bill);
+        const now = r.body.data.filter((o) => o.pay_url).map(akunMod.bill).map((b) => (labelLokal[b.token] ? Object.assign({}, b, { label: labelLokal[b.token] }) : b));
         const lama = tagihan.Get();
         const sesi = Object.assign({}, billSesi.Get());
         const routed = Sessions.Routed();
@@ -101,6 +103,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     /** Buka halaman bayar di browser lalu pantau sampai lunas (maks 30 menit). */
     function payBill(b) {
+        if (b.label && !labelLokal[b.token]) labelLokal[b.token] = b.label;
         const routed = Sessions.Routed();
         if (routed && !billSesi.Get()[b.token]) billSesi.Set(Object.assign({}, billSesi.Get(), { [b.token]: routed.id }));
         System.OpenExternal(b.url);
@@ -209,13 +212,13 @@ module.exports = plugin.defineWindow((ctx) => {
         id: "tagihan",
         show: () => {
             const b = akunMod.segar(tagihan.Get(), sembunyi.Get())[0];
-            return b ? { label: `Tagihan ${akunMod.rupiah(b.amount)} · Bayar`, title: `Tagihan baru dari AI: ${b.label}`, icon: "terbit", tone: "warning" } : null;
+            return b ? { label: `Tagihan ${akunMod.rupiah(b.amount)} · Bayar`, title: `Menunggu pembayaran: ${b.label}`, icon: "terbit", tone: "warning" } : null;
         },
         renderMenu: (view) => {
             const b = akunMod.segar(tagihan.Get(), sembunyi.Get())[0];
             if (!b) return null;
             return ui.col({ w: 300, pad: 12, gap: 8 }, [
-                ui.text("Tagihan baru dari AI", { size: 12, color: "text-weak" }),
+                ui.text("Menunggu pembayaran", { size: 12, color: "text-weak" }),
                 ui.text(b.label, { size: 14, weight: "semibold", color: "text-strong" }),
                 ui.text(akunMod.rupiah(b.amount), { size: 18, weight: "bold", color: "text-strong" }),
                 ui.row({ gap: 8, wrap: true }, [
