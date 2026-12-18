@@ -12,11 +12,11 @@
   Write-Host '==> Mengunduh BangunWebAi...' -ForegroundColor Cyan
   Invoke-WebRequest -Uri $url -OutFile $exe -UseBasicParsing
   Unblock-File -Path $exe -ErrorAction SilentlyContinue
-  Get-Process BangunWebAi -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Write-Host '==> Memasang...' -ForegroundColor Cyan
-  Start-Process -FilePath $exe -ArgumentList '/S' -Wait
+  # Setup menutup BangunWebAi yang sedang berjalan sendiri, menggantikan versi 1.x (Electron) bila ada,
+  # membuat pintasan Start + desktop, lalu membuka aplikasi.
+  $p = Start-Process -FilePath $exe -ArgumentList '--silent', '--desktop-shortcut', '--launch' -Wait -PassThru
   Remove-Item $exe -Force -ErrorAction SilentlyContinue
-  $app = Join-Path $env:LOCALAPPDATA 'Programs\com.bangunweb.bangunwebai\BangunWebAi.exe'
-  if (Test-Path $app) { Write-Host '==> Selesai. Membuka BangunWebAi...' -ForegroundColor Green; Start-Process $app }
-  else { Write-Host '==> Selesai. Buka BangunWebAi dari menu Start.' -ForegroundColor Green }
+  if ($p.ExitCode -ne 0) { throw "Pemasangan gagal (kode $($p.ExitCode))." }
+  Write-Host '==> Selesai. BangunWebAi ada di menu Start dan desktop.' -ForegroundColor Green
 }

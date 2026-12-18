@@ -33,7 +33,7 @@ case "$(uname -s)" in
     cat > "$HOME/.local/share/applications/bangunwebai.desktop" <<D
 [Desktop Entry]
 Name=BangunWebAi
-Comment=OpenCode dengan AI BangunWeb
+Comment=AI pembuat aplikasi dari BangunWeb
 Exec=$DIR/BangunWebAi.AppImage %U
 Icon=$DIR/icon.png
 Type=Application

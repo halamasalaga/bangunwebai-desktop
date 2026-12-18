@@ -25,14 +25,16 @@ jobs:
           NEW=$(gh release list -R anomalyco/opencode --exclude-drafts --exclude-pre-releases --limit 30 --json tagName -q '.[].tagName' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
           echo "sekarang=$NOW terbaru=$NEW"
           [ -n "$NEW" ] && [ "$NEW" != "$NOW" ] || { echo "tidak ada versi baru"; exit 0; }
+          # Issue untuk versi yang sama tidak dibuat dua kali.
+          gh issue list --state all --search "in:title \"OpenCode $NEW\"" --json number -q '.[].number' | grep -q . && { echo "sudah dilaporkan"; exit 0; }
           BR="upstream-$NEW"
           git ls-remote --exit-code origin "refs/heads/$BR" >/dev/null 2>&1 && { echo "PR $BR sudah ada"; exit 0; }
           git clone --depth 1 --branch "$NEW" https://github.com/anomalyco/opencode.git src
-          if python3 scripts/apply.py src --repo "${{ github.repository }}" --version 0.0.0 > hasil.txt 2>&1; then
+          if python3 scripts/apply.py src > hasil.txt 2>&1; then
             git config user.name "bangunwebai-bot"; git config user.email "bot@bangunweb.com"
             git checkout -b "$BR"; echo "$NEW" > upstream.txt; git add upstream.txt
             git commit -m "Naik ke OpenCode $NEW"; git push origin "$BR"
-            gh pr create --title "Naik ke OpenCode $NEW" --body "Patch BangunWebAi cocok dengan $NEW. Merge lalu jalankan workflow Rilis."
+            gh pr create --title "Naik ke OpenCode $NEW" --body "Patch BangunWebAi cocok dengan $NEW (belum dibuild). Merge, jalankan workflow Rilis sebagai draft, uji, lalu terbitkan."
           else
             gh issue create --title "Patch BangunWebAi gagal di OpenCode $NEW" --body "$(printf '```\n%s\n```' "$(cat hasil.txt)")"
           fi

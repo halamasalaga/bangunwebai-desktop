@@ -1,17 +1,19 @@
 name: Rilis BangunWebAi
 
-# Jalankan manual: Actions -> Rilis BangunWebAi -> Run workflow (isi versi).
-# Hasil: GitHub Release vX.Y.Z berisi installer Windows/macOS/Linux + feed update otomatis.
+# Jalankan manual: Actions -> Rilis BangunWebAi -> Run workflow (isi versi, mis. 2.0.0).
+# Hasil: GitHub Release vX.Y.Z berisi installer Windows/macOS/Linux (tanpa tanda tangan digital),
+# SHA256SUMS, dan feed electron-updater (latest*.yml) supaya BangunWebAi 1.x (Electron) di
+# Windows & Linux memperbarui dirinya ke versi Rust ini.
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Versi BangunWebAi (mis. 1.0.1)"
+        description: "Versi BangunWebAi (X.Y.Z, mis. 2.0.0)"
         required: true
       draft:
-        description: "Simpan sebagai draft (tidak terlihat pengguna & updater)"
+        description: "Simpan sebagai draft (tidak terlihat pengguna & pembaruan otomatis)"
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: write
@@ -20,6 +22,20 @@ concurrency:
   group: rilis
   cancel-in-progress: false
 
+env:
+  OPENCODE_RUNE_VERSION: ${{ inputs.version }}
+  OPENCODE_RUNE_BUILD_CHANNEL: stable
+  OPENCODE_CHANNEL: latest
+  OPENCODE_RUNE_WINDOW_TITLE: BangunWebAi
+  OPENCODE_RUNE_APP_NAME: BangunWebAi
+  OPENCODE_RUNE_EXECUTABLE: BangunWebAi
+  OPENCODE_RUNE_BUNDLE_ID: com.bangunweb.bangunwebai
+  OPENCODE_RUNE_URL_SCHEME: bangunwebai
+  OPENCODE_RUNE_SQUIRREL_BRIDGE: "0"
+  OPENCODE_RUNE_LEGACY_MACOS_TRAMPOLINE: "0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+
 jobs:
   build:
     name: build ${{ matrix.target }}
@@ -27,85 +43,117 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: linux-x64, host: ubuntu-24.04, pack: "--linux AppImage deb rpm --x64" }
-          - { target: linux-arm64, host: ubuntu-24.04-arm, pack: "--linux AppImage deb rpm --arm64" }
-          - { target: windows-x64, host: windows-2025, pack: "--win nsis --x64" }
-          - { target: darwin-arm64, host: macos-15, pack: "--mac dmg zip --arm64" }
-          - { target: darwin-x64, host: macos-15-intel, pack: "--mac dmg zip --x64" }
+          - { target: linux-x64, os: linux, arch: x64, host: ubuntu-24.04 }
+          - { target: linux-arm64, os: linux, arch: arm64, host: ubuntu-24.04-arm }
+          - { target: windows-x64, os: windows, arch: x64, host: windows-2025 }
+          - { target: darwin-arm64, os: macos, arch: arm64, host: macos-15 }
+          - { target: darwin-x64, os: macos, arch: x64, host: macos-15 }
     runs-on: ${{ matrix.host }}
-    timeout-minutes: 90
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
 
-      - name: Ambil OpenCode upstream
+      - name: Cek versi
+        run: |
+          [[ "$OPENCODE_RUNE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Versi harus X.Y.Z"; exit 1; }
+
+      - name: Ambil OpenCode upstream + pasang BangunWebAi
         run: |
           TAG=$(tr -d '[:space:]' < upstream.txt)
-          echo "UPSTREAM=$TAG" >> "$GITHUB_ENV"
+          echo "OPENCODE_CLI_VERSION=${TAG#v}" >> "$GITHUB_ENV"
           git clone --depth 1 --branch "$TAG" https://github.com/anomalyco/opencode.git src
-
-      - name: Pasang merek BangunWebAi
-        run: python3 scripts/apply.py src --repo "${{ github.repository }}" --version "${{ inputs.version }}"
+          python3 scripts/apply.py src
 
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
 
-      - uses: oven-sh/setup-bun@v2
+      - name: Rust toolchain
+        working-directory: src/packages/desktop
+        run: |
+          rustup toolchain install
+          if [ "${{ matrix.target }}" = darwin-x64 ]; then rustup target add x86_64-apple-darwin; command -v nasm >/dev/null || brew install nasm; fi
+
+      - uses: Swatinem/rust-cache@v2
         with:
-          bun-version-file: src/package.json
+          workspaces: src/packages/desktop
+          key: ${{ matrix.target }}
+          cache-on-failure: true
 
-      - name: Pasang dependensi
-        working-directory: src
-        run: bun install
+      - name: Stempel versi crate
+        working-directory: src/packages/desktop
+        run: apps/desktop/scripts/set-crate-version.sh "$PWD" "$OPENCODE_RUNE_VERSION"
 
-      - name: rpm (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm
+      # ---------- Linux ----------
+      - name: Dependensi Linux
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake pkg-config nasm binutils zstd jq \
+            libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libdbus-1-dev libudev-dev libssl-dev rpm squashfs-tools
+          bash src/packages/desktop/scripts/setup-linux-zig-cc.sh --glibc 2.31 --mode desktop
 
-      - name: Build
+      - name: Build + paket Linux
+        if: matrix.os == 'linux'
         working-directory: src/packages/desktop
         env:
-          OPENCODE_CHANNEL: prod
-          OPENCODE_TARGET: ${{ matrix.target }}
-          OPENCODE_VERSION: ${{ inputs.version }}
-          NODE_OPTIONS: --max-old-space-size=4096
+          ARCH: ${{ matrix.arch }}
         run: |
-          export BWAI_CLI_VERSION="${UPSTREAM#v}"
-          bun run build
+          # Pin SHA-256 mesin browser & Office (diunduh dari opencode.ai saat dipakai; tanpa pin, fitur itu mati di Linux).
+          pins=$(bash ../../.github/release/engine-feed.sh --resolve-linux-pins "$ARCH")
+          export OPENCODE_BROWSER_ENGINE_TRUST="sha256:$(sed -n 's/^browser_wrapper_sha256=//p' <<< "$pins")"
+          export OPENCODE_BROWSER_CEF_TRUST="sha256:$(sed -n 's/^browser_cef_sha256=//p' <<< "$pins")"
+          export OPENCODE_OFFICE_ENGINE_TRUST="sha256:$(sed -n 's/^office_sha256=//p' <<< "$pins")"
+          cargo build --locked -p opencode-desktop --profile release-thin
+          mkdir -p "$RUNNER_TEMP/raw" ../../../out
+          OPENCODE_RUNE_MAX_GLIBC=2.31 bash apps/desktop/scripts/package-linux.sh target/release-thin/opencode-desktop "$RUNNER_TEMP/raw"
+          stem="$RUNNER_TEMP/raw/OpenCode-Rune-$OPENCODE_RUNE_VERSION-linux-$ARCH"
+          if [ "$ARCH" = x64 ]; then a=x86_64 d=amd64 r=x86_64; else a=arm64 d=arm64 r=aarch64; fi
+          mv "$stem.AppImage" "../../../out/BangunWebAi-linux-$a.AppImage"
+          mv "$stem.deb" "../../../out/BangunWebAi-linux-$d.deb"
+          mv "$stem.rpm" "../../../out/BangunWebAi-linux-$r.rpm"
 
-      - name: Paket installer (tanpa tanda tangan)
+      # ---------- macOS (tanpa tanda tangan Apple; codesign ad-hoc) ----------
+      - name: Build + paket macOS
+        if: matrix.os == 'macos'
         working-directory: src/packages/desktop
         env:
-          OPENCODE_CHANNEL: prod
-          OPENCODE_TARGET: ${{ matrix.target }}
-          OPENCODE_VERSION: ${{ inputs.version }}
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        # hdiutil di runner macOS kadang gagal "Resource busy" saat membuat .dmg: coba sampai 3 kali.
+          ARCH: ${{ matrix.arch }}
+          OPENCODE_RUNE_TARGET: ${{ matrix.arch == 'x64' && 'x86_64-apple-darwin' || 'aarch64-apple-darwin' }}
+          OPENCODE_RUNE_PROFILE: release-thin
         run: |
+          mkdir -p "$RUNNER_TEMP/app" ../../../out
+          apps/desktop/scripts/build-app.sh "$RUNNER_TEMP/app"
+          app="$RUNNER_TEMP/app/BangunWebAi.app"
+          out=$(cd ../../../out && pwd)
+          /usr/bin/ditto -c -k --norsrc --keepParent "$app" "$out/BangunWebAi-mac-$ARCH.zip"
+          dmg="$RUNNER_TEMP/dmg"; mkdir -p "$dmg"; /usr/bin/ditto "$app" "$dmg/BangunWebAi.app"; ln -s /Applications "$dmg/Applications"
+          # hdiutil di runner kadang "Resource busy": ulang sampai 3x.
           for i in 1 2 3; do
-            bunx electron-builder ${{ matrix.pack }} --publish never --config electron-builder.config.ts -c.mac.identity=null && exit 0
-            echo "percobaan $i gagal, ulang..."; sleep 20
+            hdiutil create -fs APFS -format ULFO -volname BangunWebAi -srcfolder "$dmg" "$out/BangunWebAi-mac-$ARCH.dmg" && exit 0
+            echo "percobaan $i gagal, ulang..."; rm -f "$out/BangunWebAi-mac-$ARCH.dmg"; sleep 20
           done
           exit 1
 
-      - name: Kumpulkan berkas
+      # ---------- Windows (tanpa tanda tangan Authenticode) ----------
+      - name: Build + paket Windows
+        if: matrix.os == 'windows'
+        working-directory: src/packages/desktop
+        shell: pwsh
         run: |
-          mkdir -p out
-          cd src/packages/desktop/dist
-          ls -la
-          for f in *.AppImage *.deb *.rpm *.exe *.dmg *.zip *.blockmap latest*.yml; do [ -f "$f" ] && cp "$f" ../../../../out/; done
-          # Mac tidak memakai updater otomatis (tanpa tanda tangan Apple); x64 & arm64 sama-sama menulis latest-mac.yml.
-          rm -f ../../../../out/latest-mac.yml
-          ls -la ../../../../out
+          apps/installer/scripts/package.ps1 -Out "$env:RUNNER_TEMP\win" -Arch x64 -Profile release-thin
+          New-Item -ItemType Directory -Force -Path ..\..\..\out | Out-Null
+          Move-Item "$env:RUNNER_TEMP\win\OpenCode-Rune-$env:OPENCODE_RUNE_VERSION-windows-x64-setup.exe" "..\..\..\out\BangunWebAi-win-x64.exe"
 
       - uses: actions/upload-artifact@v4
         with:
           name: bwai-${{ matrix.target }}
           path: out/*
           if-no-files-found: error
+          compression-level: 0
 
   release:
     needs: build
@@ -116,13 +164,15 @@ jobs:
         with:
           path: art
           merge-multiple: true
-      - name: Checksum
-        run: cd art && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Feed pembaruan untuk BangunWebAi 1.x + checksum
+        run: |
+          python3 scripts/feed-lama.py art "$OPENCODE_RUNE_VERSION"
+          cd art && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Buat GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          V="${{ inputs.version }}"
+          V="$OPENCODE_RUNE_VERSION"
           UP=$(tr -d '[:space:]' < upstream.txt)
           DRAFT=""; [ "${{ inputs.draft }}" = "true" ] && DRAFT="--draft"
           gh release create "v$V" art/* $DRAFT --title "BangunWebAi $V" --notes "BangunWebAi $V untuk Windows, macOS dan Linux (berbasis OpenCode $UP).
