@@ -3,6 +3,7 @@
 // Klik ide = isi kotak tulis (Composer.SetText) — tidak langsung dikirim, pengguna masih bisa mengubah.
 
 const ui = require("@opencode/ui");
+const cta = require("./tombol");
 
 const H_SMALL = Object.freeze({ size: 11, weight: "semibold", tracking: 0.6, color: "text-interactive" });
 
@@ -55,7 +56,7 @@ function render(s) {
                     ui.text(daily.judul, { size: 16, weight: "semibold", color: "text-strong" }),
                     daily.ringkas ? ui.text(fillText(feed, daily.ringkas), { size: 13, color: "text-weak", maxLines: 3 }) : null,
                 ]),
-                ui.button({ text: "Coba buat", variant: "primary", onPress: () => s.onPick(fillText(feed, daily.prompt), daily.id) }),
+                cta("coba-buat", "Coba buat", () => s.onPick(fillText(feed, daily.prompt), daily.id)),
             ])
         );
     }

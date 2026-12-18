@@ -3,6 +3,7 @@
 
 const ui = require("@opencode/ui");
 const logo = require("./logo");
+const cta = require("./tombol");
 
 const T = Object.freeze;
 const TITLE = T({ size: 22, weight: "bold", color: "text-strong", tracking: -0.3 });
@@ -56,7 +57,7 @@ function render(s, a, keyEditor) {
     } else if (step === "done") {
         rows.push(header(s.name ? `Tersambung, ${s.name}` : "Tersambung"));
         rows.push(ui.text("AI BangunWeb siap dipakai. Pilih folder proyek lalu mulai mengobrol.", BODY));
-        rows.push(ui.row({ w: "full", justify: "end" }, [ui.button({ text: "Mulai", variant: "primary", autofocus: true, onPress: () => a.close() })]));
+        rows.push(ui.row({ w: "full", justify: "end" }, [cta("mulai", "Mulai", () => a.close())]));
     } else {
         rows.push(header(step === "error" ? "Belum berhasil" : "Masuk ke BangunWeb"));
         if (step === "error") rows.push(warn(String(s.message || "Terjadi kesalahan. Coba lagi.")));
@@ -64,7 +65,7 @@ function render(s, a, keyEditor) {
             rows.push(ui.text("Sambungkan akun BangunWeb supaya AI langsung bisa dipakai. Saldo token sama dengan akun web Anda.", BODY));
             if (s.reason) rows.push(info(s.reason));
         }
-        rows.push(ui.button({ w: "full", size: "large", text: step === "error" ? "Coba lagi" : "Masuk lewat browser", variant: "primary", autofocus: true, onPress: () => a.start() }));
+        rows.push(cta("masuk", step === "error" ? "Coba lagi" : "Masuk lewat browser", () => a.start(), { full: true, size: "large" }));
         rows.push(ui.divider({}));
         rows.push(ui.text("Punya kunci API (bwr_live_…)?", { size: 12.5, weight: "semibold", color: "text-base" }));
         rows.push(

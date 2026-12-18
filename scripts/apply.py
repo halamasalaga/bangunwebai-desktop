@@ -15,6 +15,7 @@ berhenti dengan daftar pola yang gagal (tidak dilewati diam-diam) supaya build r
 sebelum rilis. Identitas lain (nama jendela, bundle id, skema URL) diberikan lewat variabel
 lingkungan saat build: lihat .github/workflows/rilis.yml.
 """
+import json
 import os
 import re
 import shutil
@@ -162,6 +163,36 @@ patch("apps/desktop/scripts/package-linux.sh", [
     ("  stable) rpm_obsoletes=$'Obsoletes: opencode < '$pkg_version$'\\n' ;;\n", "  stable) rpm_obsoletes= ;;\n"),
     ("Maintainer: Anomaly <support@opencode.ai>\n", "Maintainer: BangunWeb <halo@bangunweb.com>\n"),
 ])
+
+# 11. Warna merek: aksen biru OpenCode -> indigo BangunWeb (#4F46E5, sama dengan logo, situs, dan APK).
+#     theme.json (palet desain) skala blue-* dan tema bawaan oc-2 di themes.json (icon-interactive-base).
+INDIGO = {
+    "blue-100": "#eef2ffff", "blue-200": "#e0e7ffff", "blue-300": "#c7d2feff", "blue-400": "#a5b4fcff",
+    "blue-500": "#818cf8ff", "blue-600": "#4f46e5ff", "blue-700": "#4338caff", "blue-800": "#3730a3ff",
+    "blue-900": "#312e81ff", "blue-1000": "#2e2a78ff", "blue-1100": "#272466ff", "blue-1200": "#1e1b4bff",
+}
+tj = os.path.join(D, "apps/desktop/assets/theme.json")
+theme = json.load(open(tj, encoding="utf-8"))
+missing = [k for k in INDIGO if k not in theme.get("palette", {})]
+if missing:
+    fails.append(f"theme.json: palet tidak punya {missing}")
+else:
+    theme["palette"].update(INDIGO)
+    with open(tj, "w", encoding="utf-8") as fh:
+        json.dump(theme, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+tsj = os.path.join(D, "apps/desktop/assets/themes.json")
+themes = json.load(open(tsj, encoding="utf-8"))
+oc2 = next((t for t in themes if t.get("id") == "oc-2"), None)
+if not oc2 or "icon-interactive-base" not in oc2.get("light", {}) or "icon-interactive-base" not in oc2.get("dark", {}):
+    fails.append("themes.json: tema oc-2 / icon-interactive-base tidak ditemukan")
+else:
+    oc2["name"] = "BangunWeb"
+    oc2["light"]["icon-interactive-base"] = "#4f46e5ff"
+    oc2["dark"]["icon-interactive-base"] = "#6366f1ff"
+    with open(tsj, "w", encoding="utf-8") as fh:
+        json.dump(themes, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
 
 if fails:
     print("GAGAL menerapkan patch BangunWebAi (upstream berubah?):", file=sys.stderr)

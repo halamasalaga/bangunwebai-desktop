@@ -13,6 +13,7 @@ const login = require("./login");
 const versi = require("./versi");
 const terbit = require("./terbit");
 const akunMod = require("./akun");
+const cta = require("./tombol");
 
 const HOUR = 3600 * 1000;
 
@@ -218,7 +219,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ui.text(b.label, { size: 14, weight: "semibold", color: "text-strong" }),
                 ui.text(akunMod.rupiah(b.amount), { size: 18, weight: "bold", color: "text-strong" }),
                 ui.row({ gap: 8, wrap: true }, [
-                    ui.button({ text: "Bayar", variant: "primary", size: "small", onPress: () => payBill(b) }),
+                    cta("pill-bayar", "Bayar", () => payBill(b), { size: "small" }),
                     ui.button({ text: "Sembunyikan", variant: "ghost", size: "small", onPress: () => { sembunyi.Set(sembunyi.Get().concat([b.token])); changed.Fire(); } }),
                     ui.button({ text: "Semua tagihan", variant: "ghost", size: "small", onPress: openAkun }),
                 ]),

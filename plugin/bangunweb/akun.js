@@ -5,6 +5,7 @@
 const ui = require("@opencode/ui");
 const C = require("./const");
 const api = require("./api");
+const cta = require("./tombol");
 
 const FRESH_MS = 60 * 60 * 1000;
 
@@ -106,7 +107,7 @@ function render(d, a) {
             kartu(`b-${i}`, [
                 ui.text(b.label, { size: 14, weight: "semibold", color: "text-strong" }),
                 ui.text(`${rupiah(b.amount)} · dibuat ${tanggal(new Date(b.created).toISOString())}`, { size: 12, color: "text-weak" }),
-                ui.row({ gap: 8 }, [tombol(`bb-${i}`, "Bayar", () => a.pay(b), "primary"), tombol(`bc-${i}`, "Batalkan", () => a.cancel(b))]),
+                ui.row({ gap: 8, align: "center" }, [cta(`bb-${i}`, "Bayar", () => a.pay(b), { size: "small" }), tombol(`bc-${i}`, "Batalkan", () => a.cancel(b))]),
             ])
         )
     );
@@ -115,7 +116,7 @@ function render(d, a) {
     const situs = (data && data.situs) || [];
     if (data && !situs.length) {
         rows.push(ui.text("Belum ada website online. Pilih hosting dulu (mulai Rp9.900/bulan); sesudah lunas AI langsung menerbitkan websitemu.", { w: "full", size: 13, color: "text-weak", wrap: true }));
-        rows.push(ui.row({}, [tombol("pertama", "Pilih hosting & terbitkan", () => a.askAi("hosting"), "primary")]));
+        rows.push(ui.row({}, [cta("pertama", "Pilih hosting & terbitkan", () => a.askAi("hosting"))]));
     }
     situs.forEach((s, i) => {
         const hari = sisaHari(s.expires_at);
@@ -129,7 +130,7 @@ function render(d, a) {
                 }),
                 hari <= 7 ? ui.text("Segera habis: perpanjang agar website tidak mati.", { size: 12, color: "status-danger" }) : null,
                 ui.row({ gap: 8, wrap: true }, [
-                    tombol(`so-${i}`, "Buka", () => a.open(s.url), "primary"),
+                    cta(`so-${i}`, "Buka", () => a.open(s.url), { size: "small" }),
                     tombol(`sr-${i}`, "Perpanjang", () => a.renewSite(s)),
                     tombol(`sa-${i}`, "Ubah lewat AI", () => a.askAi("ubah", s), "ghost"),
                 ]),
@@ -214,7 +215,11 @@ function renderHosting(h, a, editor) {
         rows.push(
             ui.row(
                 { gap: 8, wrap: true },
-                [1, 3, 6, 12].map((m) => ui.button({ key: `m-${m}`, text: `${m} bulan · ${rupiah(p.prices[`${m}m`] || p.price_monthly * m)}`, size: "small", variant: h.bulan === m ? "primary" : "outline", onPress: () => a.bulan(m) }))
+                [1, 3, 6, 12].map((m) =>
+                    h.bulan === m
+                        ? cta(`m-${m}`, `${m} bulan · ${rupiah(p.prices[`${m}m`] || p.price_monthly * m)}`, () => a.bulan(m), { size: "small" })
+                        : ui.button({ key: `m-${m}`, text: `${m} bulan · ${rupiah(p.prices[`${m}m`] || p.price_monthly * m)}`, size: "small", variant: "outline", onPress: () => a.bulan(m) })
+                )
             )
         );
     }
@@ -222,7 +227,7 @@ function renderHosting(h, a, editor) {
     rows.push(
         ui.row({ w: "full", gap: 8, justify: "end", mt: 6 }, [
             ui.button({ text: "Batal", variant: "ghost", onPress: a.tutup }),
-            ui.button({ text: p ? `Bayar ${rupiah(p.prices[`${h.bulan}m`] || p.price_monthly * h.bulan)}` : "Memuat…", variant: "primary", loading: h.busy, disabled: !p, onPress: a.bayar }),
+            h.busy ? ui.loader({}) : cta("bayar-hosting", p ? `Bayar ${rupiah(p.prices[`${h.bulan}m`] || p.price_monthly * h.bulan)}` : "Memuat…", a.bayar, { disabled: !p }),
         ])
     );
     return ui.col({ w: "full", h: "full", scrollY: true, pad: 24, gap: 10 }, rows);
