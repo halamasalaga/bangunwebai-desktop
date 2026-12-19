@@ -13,6 +13,7 @@ async function call(Http, App, url, opts) {
     const o = opts || {};
     const headers = { Accept: "application/json", "User-Agent": `BangunWebAi/${App.Version}` };
     if (o.key) headers.Authorization = `Bearer ${o.key}`;
+    if (o.headers) Object.assign(headers, o.headers);
     let body;
     if (o.form) {
         headers["Content-Type"] = "application/x-www-form-urlencoded";

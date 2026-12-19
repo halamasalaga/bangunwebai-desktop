@@ -40,10 +40,11 @@ function sisaHari(iso) {
 
 /** Klien REST API v1 akun. s = { Http, App, key() } */
 function klien(s) {
-    const go = (method, path, form) => api.call(s.Http, s.App, `${C.SITE}/api/v1/${path}`, { key: s.key(), method, form, timeout: 25 });
+    const go = (method, path, form, headers) => api.call(s.Http, s.App, `${C.SITE}/api/v1/${path}`, { key: s.key(), method, form, headers, timeout: 25 });
     return {
         get: (path) => go("GET", path),
-        post: (path, form) => go("POST", path, form || {}),
+        // idem: Idempotency-Key untuk POST berbayar (dicoba ulang sesudah koneksi putus = pesanan yang sama).
+        post: (path, form, idem) => go("POST", path, form || {}, idem ? { "Idempotency-Key": idem } : undefined),
     };
 }
 
@@ -128,7 +129,7 @@ function render(d, a) {
                     size: 12,
                     color: hari <= 7 ? "status-danger" : "text-weak",
                 }),
-                hari <= 7 ? ui.text("Segera habis: perpanjang agar website tidak mati.", { size: 12, color: "status-danger" }) : null,
+                hari <= 7 ? ui.text(hari < 0 ? "Masa aktif sudah lewat: perpanjang agar website online lagi." : "Segera habis: perpanjang agar website tidak mati.", { size: 12, color: "status-danger" }) : null,
                 ui.row({ gap: 8, wrap: true }, [
                     cta(`so-${i}`, "Buka", () => a.open(s.url), { size: "small" }),
                     tombol(`sr-${i}`, "Perpanjang", () => a.renewSite(s)),

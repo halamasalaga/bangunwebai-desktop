@@ -26,3 +26,11 @@ name = "versi-diberitahu"
 
 [[stores]]
 name = "tagihan-sembunyi"
+
+# Tagihan yang dipantau (token -> tagihan, perintah lanjutan, sesi) & tagihan yang lunasnya sudah diumumkan.
+# Disimpan supaya lunas tetap terdeteksi sesudah aplikasi ditutup, dan tidak diumumkan dua kali oleh dua jendela.
+[[stores]]
+name = "pantau"
+
+[[stores]]
+name = "lunas"
