@@ -28,13 +28,21 @@ jobs:
           # Issue untuk versi yang sama tidak dibuat dua kali.
           gh issue list --state all --search "in:title \"OpenCode $NEW\"" --json number -q '.[].number' | grep -q . && { echo "sudah dilaporkan"; exit 0; }
           BR="upstream-$NEW"
-          git ls-remote --exit-code origin "refs/heads/$BR" >/dev/null 2>&1 && { echo "PR $BR sudah ada"; exit 0; }
+          buka_pr() {
+            # Gagal membuat PR (mis. izin Actions dimatikan) -> issue, supaya naik versi tak terlewat diam-diam.
+            gh pr create --head "$BR" --title "Naik ke OpenCode $NEW" --body "Patch BangunWebAi cocok dengan $NEW (belum dibuild). Merge, jalankan workflow Rilis sebagai draft, uji, lalu terbitkan." \
+              || gh issue create --title "OpenCode $NEW siap: PR belum bisa dibuka" --body "Cabang \`$BR\` sudah berisi naik versi dan patch cocok, tapi Actions gagal membuka PR. Buka PR dari cabang itu secara manual, atau aktifkan Settings > Actions > General > Allow GitHub Actions to create and approve pull requests."
+          }
+          if git ls-remote --exit-code origin "refs/heads/$BR" >/dev/null 2>&1; then
+            if gh pr list --state all --head "$BR" --json number -q '.[].number' | grep -q .; then echo "PR $BR sudah ada"; else buka_pr; fi
+            exit 0
+          fi
           git clone --depth 1 --branch "$NEW" https://github.com/anomalyco/opencode.git src
           if python3 scripts/apply.py src > hasil.txt 2>&1; then
             git config user.name "bangunwebai-bot"; git config user.email "bot@bangunweb.com"
             git checkout -b "$BR"; echo "$NEW" > upstream.txt; git add upstream.txt
             git commit -m "Naik ke OpenCode $NEW"; git push origin "$BR"
-            gh pr create --title "Naik ke OpenCode $NEW" --body "Patch BangunWebAi cocok dengan $NEW (belum dibuild). Merge, jalankan workflow Rilis sebagai draft, uji, lalu terbitkan."
+            buka_pr
           else
             gh issue create --title "Patch BangunWebAi gagal di OpenCode $NEW" --body "$(printf '```\n%s\n```' "$(cat hasil.txt)")"
           fi
