@@ -1,0 +1,28 @@
+name: Uji beban plugin
+
+# Menjalankan kode plugin di mesin JS asli aplikasi. Mesin mematikan plugin bila satu potong kerja > 250 ms CPU.
+on:
+  push:
+    paths: ["plugin/**", "scripts/uji-beban.mjs", "upstream.txt", ".github/workflows/uji-plugin.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  uji:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ambil mesin sesuai versi OpenCode
+        run: |
+          git clone --depth 1 --branch "$(tr -d '[:space:]' < upstream.txt)" https://github.com/anomalyco/opencode.git src
+          SRC=$(grep -A3 '^name = "psychoscript"$' src/packages/desktop/Cargo.lock | sed -n 's/^source = "git+\(.*\)"$/\1/p' | head -1)
+          REPO=${SRC%%\?*}; REPO=${REPO%%#*}; REV=${SRC##*#}
+          echo "$REPO $REV"
+          git init -q mesin && cd mesin && git fetch -q --depth 1 "$REPO" "$REV" && git checkout -q FETCH_HEAD
+      - name: Bangun mesin
+        working-directory: mesin/rust
+        run: cargo build --release --locked -p psychoscript --example run
+      - run: node scripts/uji-beban.mjs mesin/rust/target/release/examples/run

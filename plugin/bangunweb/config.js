@@ -166,7 +166,23 @@ function remove(root) {
 }
 
 async function save(Process, App, path, root) {
-    await writeText(Process, App, path, JSON.stringify(root, null, 2) + "\n");
+    const text = JSON.stringify(root, null, 2) + "\n";
+    // Antivirus/OneDrive kadang mengunci berkas sesaat: coba sekali lagi sebelum menyerah.
+    try {
+        await writeText(Process, App, path, text);
+    } catch (_) {
+        await task.wait(1.5);
+        await writeText(Process, App, path, text);
+    }
 }
 
-module.exports = { load, save, apply, remove, currentKey, hasMcp, mcpKey, asciiJson };
+/** Baca ulang sesudah menulis: benar-benar tersimpan? */
+async function saved(Process, App, path, key) {
+    try {
+        return currentKey(JSON.parse((await readText(Process, App, path)).trim())) === key;
+    } catch (_) {
+        return false;
+    }
+}
+
+module.exports = { load, save, saved, apply, remove, currentKey, hasMcp, mcpKey, asciiJson };

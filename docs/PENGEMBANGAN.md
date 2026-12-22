@@ -28,6 +28,12 @@ Cek tipe: salin plugin ke `packages/desktop/plugins/` checkout upstream, lalu
 Aturan plugin: CommonJS (`require`/`module.exports`), folder hanya `.js`, `plugin.toml`, `locales/*.json`,
 `icons/*.svg` (gambar lain tidak ikut tertanam). Nama `Store.Value` harus didaftarkan di `[[stores]]`.
 
+## Batas beban (WAJIB)
+
+Mesin JS plugin menghentikan SELURUH plugin bila satu potong kerja memakai CPU > 250 ms tanpa `await`. Jangan
+memproses config/daftar model per huruf. `node scripts/uji-beban.mjs <psychoscript run>` menguji di mesin asli
+(otomatis di CI `uji-plugin.yml`). Galat login dilaporkan `plugin/bangunweb/galat.js` ke bangunweb.com/api/bangunwebai/galat.
+
 ## Patch Rust
 
 ```sh

@@ -14,11 +14,12 @@ const versi = require("./versi");
 const terbit = require("./terbit");
 const akunMod = require("./akun");
 const cta = require("./tombol");
+const galat = require("./galat");
 
 const HOUR = 3600 * 1000;
 
 module.exports = plugin.defineWindow((ctx) => {
-    const { Http, Store, Composer, Server, Process, App, System, Dialog, Toast, Notifications, Sessions, Tabs } = ctx.services;
+    const { Models, Http, Store, Composer, Server, Process, App, System, Dialog, Toast, Notifications, Sessions, Tabs } = ctx.services;
     const changed = ctx.CreateSignal();
 
     const ideCache = Store.Value("ide-cache", null);
@@ -29,6 +30,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const versiSeen = Store.Value("versi-diberitahu", "");
     const lastCheck = Store.Memory("cek-terakhir", 0);
     const askedLogin = Store.Memory("login-ditawarkan", false);
+    const langkah = Store.Value("langkah-login", "");
     const keyEditor = ctx.CreateEditor("");
 
     let tab = 0;
@@ -381,8 +383,39 @@ module.exports = plugin.defineWindow((ctx) => {
         } catch (_) {}
     }
 
+    /**
+     * Pindahkan kotak tulis ke model BangunWeb bila masih memakai model OpenCode (butuh akun lain, gagal dengan
+     * "Reconnect OpenCode Console"). Penyedia lain yang disambung sendiri oleh pengguna tidak disentuh.
+     */
+    async function pakaiModelBangunWeb() {
+        for (let i = 0; i < 20; i++) {
+            const punya = Models.List().filter((m) => m.providerId === C.PROVIDER);
+            if (punya.length && Composer.Active()) {
+                const kini = Composer.Model();
+                if (kini && String(kini.providerId).indexOf("opencode") !== 0) return;
+                const m = punya.find((x) => x.modelId === C.DEFAULT_MODEL) || punya[0];
+                Composer.SetModel(C.PROVIDER, m.modelId);
+                return;
+            }
+            await task.wait(1.5); // server memuat ulang config beberapa detik sesudah ditulis
+        }
+    }
+
     let mcpKeyBaru = null;
     async function connect(key, mcpKey) {
+        langkah.Set("periksa");
+        try {
+            const r = await sambungkan(key, mcpKey);
+            langkah.Set("");
+            task.spawn(pakaiModelBangunWeb);
+            return r;
+        } catch (e) {
+            langkah.Set("");
+            throw e;
+        }
+    }
+
+    async function sambungkan(key, mcpKey) {
         const chk = await api.account(Http, App, key);
         if (chk.status === 401 || chk.status === 403) throw new Error("Kunci ditolak. Buat kunci baru di bangunweb.com/akun/ai");
         if (chk.status !== 200) throw new Error(`Kunci belum bisa diperiksa (HTTP ${chk.status || "tanpa jawaban"}). Periksa internet lalu coba lagi.`);
@@ -396,7 +429,9 @@ module.exports = plugin.defineWindow((ctx) => {
             delete root.mcp[C.MCP];
             delete root.mcp["bangunweb-hosting"];
         }
+        langkah.Set("simpan");
         await config.save(Process, App, path, root);
+        if (!(await config.saved(Process, App, path, key))) throw new Error("Login belum tersimpan di komputer ini. Tutup antivirus sebentar atau coba lagi.");
         if (kunciLama !== key) lupakanAkun();
         if (mcpKey) mcpKeyBaru = mcpKey;
         akun.Set({ status: "masuk", email: chk.body.email || "", saldo: Number(chk.body.tokens_remaining || 0), mcp: !!mcpKey || config.hasMcp(root) });
@@ -435,6 +470,9 @@ module.exports = plugin.defineWindow((ctx) => {
             }
             throw new Error("Kode kedaluwarsa. Coba lagi.");
         } catch (e) {
+            const pesan = e && e.message ? e.message : String(e);
+            // Pengguna menolak / kode basi itu wajar; sisanya galat yang perlu kami ketahui.
+            if (!/ditolak di browser|kedaluwarsa/.test(pesan)) void galat.lapor(Http, App, "desktop-login", pesan);
             if (gen === flowGen) setFlow({ step: "error", message: e && e.message ? e.message : String(e) });
         }
     }
@@ -636,6 +674,14 @@ module.exports = plugin.defineWindow((ctx) => {
             }
         });
     }
+    task.spawn(async () => {
+        // Login sebelumnya terputus di tengah jalan (plugin berhenti / aplikasi ditutup paksa).
+        const sisa = langkah.Get();
+        if (sisa) {
+            langkah.Set("");
+            await galat.lapor(Http, App, "desktop-login-putus", `Login berhenti di langkah: ${sisa}`);
+        }
+    });
     task.spawn(async () => {
         // Server lokal butuh beberapa detik saat aplikasi baru dibuka.
         for (let i = 0; i < 20 && akun.Get().status === "memeriksa"; i++) {

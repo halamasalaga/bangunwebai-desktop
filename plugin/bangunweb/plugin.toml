@@ -1,7 +1,7 @@
 #:schema ../plugin.schema.json
 id = "bangunweb"
 name = "BangunWeb"
-version = "2.0.0"
+version = "2.0.4"
 contract = "1.21"
 description = "Akun BangunWeb, saldo token, dan Ide Proyek harian di BangunWebAi"
 entry = "init.js"
@@ -23,6 +23,10 @@ name = "saldo-diberitahu"
 
 [[stores]]
 name = "versi-diberitahu"
+
+# Langkah login yang sedang berjalan; tertinggal = plugin/aplikasi mati di tengah login (dilaporkan saat dibuka lagi).
+[[stores]]
+name = "langkah-login"
 
 [[stores]]
 name = "tagihan-sembunyi"
