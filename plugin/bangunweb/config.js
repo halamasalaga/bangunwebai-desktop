@@ -7,36 +7,15 @@
 
 const C = require("./const");
 
-const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/** UTF-8 -> base64 (tanpa btoa/TextEncoder). */
-function base64Utf8(text) {
-    // UTF-8 manual: mesin JS plugin tidak punya unescape/TextEncoder.
-    const bytes = [];
-    for (let i = 0; i < text.length; i++) {
-        let c = text.charCodeAt(i);
-        if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
-            const d = text.charCodeAt(i + 1);
-            if (d >= 0xdc00 && d <= 0xdfff) {
-                c = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00);
-                i++;
-            }
-        }
-        if (c < 0x80) bytes.push(c);
-        else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 63));
-        else if (c < 0x10000) bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
-        else bytes.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
-    }
-    let out = "";
-    for (let i = 0; i < bytes.length; i += 3) {
-        const a = bytes[i];
-        const b = bytes[i + 1];
-        const c = bytes[i + 2];
-        out += B64[a >> 2] + B64[((a & 3) << 4) | ((b || 0) >> 4)];
-        out += b === undefined ? "=" : B64[((b & 15) << 2) | ((c || 0) >> 6)];
-        out += c === undefined ? "=" : B64[c & 63];
-    }
-    return out;
+/**
+ * JSON -> JSON ASCII murni (huruf non-ASCII jadi \\uXXXX), aman lewat stdin PowerShell apa pun code page-nya.
+ *
+ * JANGAN ganti dengan perulangan per huruf (dulu base64 manual): mesin JS plugin menghentikan SELURUH plugin
+ * bila satu potong kerja memakai CPU > 250 ms ("Stopped drawing: The program ran longer than 250ms without
+ * awaiting"). Config berisi 200+ model = 35 KB; base64 manual butuh +-1.270 ms, cara ini < 1 ms.
+ */
+function asciiJson(text) {
+    return text.replace(/[^\x00-\x7e]/g, (c) => "\\u" + ("000" + c.charCodeAt(0).toString(16)).slice(-4));
 }
 
 function isWindows(App) {
@@ -67,11 +46,11 @@ async function writeText(Process, App, path, text) {
               program: "powershell.exe",
               args: PS.concat([
                   "$ErrorActionPreference='Stop'; $d=[IO.Path]::GetDirectoryName($env:BWAI_FILE); [IO.Directory]::CreateDirectory($d) | Out-Null; " +
-                      "$b=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); $t=$env:BWAI_FILE+'.tmp-bwai'; " +
-                      "[IO.File]::WriteAllBytes($t,$b); Move-Item -LiteralPath $t -Destination $env:BWAI_FILE -Force",
+                      "$s=[Console]::In.ReadToEnd().Trim([char]0xFEFF); if ($s.Trim().Length -lt 2) { throw 'isi config kosong' }; $t=$env:BWAI_FILE+'.tmp-bwai'; " +
+                      "[IO.File]::WriteAllText($t,$s,(New-Object Text.UTF8Encoding $false)); Move-Item -LiteralPath $t -Destination $env:BWAI_FILE -Force",
               ]),
               env: { BWAI_FILE: path },
-              stdin: base64Utf8(text),
+              stdin: asciiJson(text),
               timeout: 30,
           })
         : await Process.RunAsync({
@@ -190,4 +169,4 @@ async function save(Process, App, path, root) {
     await writeText(Process, App, path, JSON.stringify(root, null, 2) + "\n");
 }
 
-module.exports = { load, save, apply, remove, currentKey, hasMcp, mcpKey, base64Utf8 };
+module.exports = { load, save, apply, remove, currentKey, hasMcp, mcpKey, asciiJson };

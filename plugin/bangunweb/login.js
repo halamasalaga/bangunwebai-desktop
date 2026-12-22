@@ -56,7 +56,7 @@ function render(s, a, keyEditor) {
         );
     } else if (step === "done") {
         rows.push(header(s.name ? `Tersambung, ${s.name}` : "Tersambung"));
-        rows.push(ui.text("AI BangunWeb siap dipakai. Pilih folder proyek lalu mulai mengobrol.", BODY));
+        rows.push(ui.text("AI BangunWeb siap dipakai. Pilih folder proyek lalu mulai mengobrol. Kalau nama model di bawah kotak tulis bukan dari BangunWeb, klik namanya lalu pilih BangunWeb AI.", BODY));
         rows.push(ui.row({ w: "full", justify: "end" }, [cta("mulai", "Mulai", () => a.close())]));
     } else {
         rows.push(header(step === "error" ? "Belum berhasil" : "Masuk ke BangunWeb"));
