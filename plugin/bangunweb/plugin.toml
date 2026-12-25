@@ -1,7 +1,7 @@
 #:schema ../plugin.schema.json
 id = "bangunweb"
 name = "BangunWeb"
-version = "2.0.4"
+version = "2.0.5"
 contract = "1.21"
 description = "Akun BangunWeb, saldo token, dan Ide Proyek harian di BangunWebAi"
 entry = "init.js"

@@ -68,18 +68,38 @@ function join(dir, name, App) {
     return dir.endsWith("/") || dir.endsWith("\\") ? dir + name : dir + sep + name;
 }
 
+/** Folder induk, dinormalkan agar C:\A\ dan c:/a dianggap sama di Windows. */
+function samakan(path, App) {
+    const p = String(path).replace(/[\\/]+$/, "");
+    return isWindows(App) ? p.replace(/\\/g, "/").toLowerCase() : p;
+}
+
+function induk(path) {
+    return String(path).replace(/[\\/][^\\/]*$/, "");
+}
+
 /**
- * Lokasi config global yang dipakai server: dokumen global yang sudah ada, atau opencode.json di folder global.
- * GET /api/config mengembalikan entri dari prioritas terendah (global) ke tertinggi (proyek).
+ * Pilih lokasi config global dari entri GET /api/config (prioritas terendah ke tertinggi).
+ *
+ * Entri PERTAMA belum tentu berkas: akun lain yang tersambung (mis. OpenCode Console) dan kebijakan kantor
+ * dimuat lebih dulu dan tidak punya path (bug login "Lokasi config OpenCode tidak ditemukan", 25 Des 2026).
+ * Entri folder pertama = folder global; berkas global dimuat tepat sebelum foldernya.
  */
+function pilihLokasi(list, App) {
+    const dir = list.find((e) => e && e.type === "directory" && e.path);
+    if (!dir) return null;
+    const doc = list.slice(0, list.indexOf(dir)).find((e) => e && e.type === "document" && e.path && samakan(induk(e.path), App) === samakan(dir.path, App));
+    return doc ? doc.path : join(dir.path, "opencode.json", App);
+}
+
+/** Lokasi config global yang dipakai server: berkas global yang sudah ada, atau opencode.json di folder global. */
 async function locate(Server, App) {
     const res = await Server.RequestAsync("GET", "/api/config");
     const list = res && res.ok && Array.isArray(res.json) ? res.json : null;
     if (!list || !list.length) throw new Error("Server OpenCode belum siap. Coba lagi sebentar.");
-    const first = list[0];
-    if (first.type === "document" && first.path) return first.path;
-    if (first.type === "directory" && first.path) return join(first.path, "opencode.json", App);
-    throw new Error("Lokasi config OpenCode tidak ditemukan.");
+    const path = pilihLokasi(list, App);
+    if (path) return path;
+    throw new Error(`Lokasi config OpenCode tidak ditemukan (${list.length} entri: ${list.map((e) => (e && e.type) + (e && e.path ? "+" : "-")).join(",").slice(0, 200)}).`);
 }
 
 /** @returns {Promise<{path:string, root:object|null}>} root null = bukan JSON murni (JSONC berkomentar): jangan ditimpa. */
@@ -185,4 +205,4 @@ async function saved(Process, App, path, key) {
     }
 }
 
-module.exports = { load, save, saved, apply, remove, currentKey, hasMcp, mcpKey, asciiJson };
+module.exports = { load, save, saved, apply, remove, currentKey, hasMcp, mcpKey, asciiJson, pilihLokasi };

@@ -3,7 +3,7 @@ name: Uji beban plugin
 # Menjalankan kode plugin di mesin JS asli aplikasi. Mesin mematikan plugin bila satu potong kerja > 250 ms CPU.
 on:
   push:
-    paths: ["plugin/**", "scripts/uji-beban.mjs", "upstream.txt", ".github/workflows/uji-plugin.yml"]
+    paths: ["plugin/**", "scripts/uji-beban.mjs", "scripts/uji-lokasi.mjs", "upstream.txt", ".github/workflows/uji-plugin.yml"]
   workflow_dispatch:
 
 permissions:
@@ -25,4 +25,5 @@ jobs:
       - name: Bangun mesin
         working-directory: mesin/rust
         run: cargo build --release --locked -p psychoscript --example run
+      - run: node scripts/uji-lokasi.mjs
       - run: node scripts/uji-beban.mjs mesin/rust/target/release/examples/run
